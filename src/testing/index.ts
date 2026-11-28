@@ -673,11 +673,30 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
       }
       return toWorkspace(person, checked.flow.request?.challenge ?? (checked.flow.challenge as string), null, checked.flow.request, false, { amr: 'email', device: body['device'] });
     }
+    // Passkey first at sign-up: the new account's passkey, once the code was right; any answer makes it, with no password.
+    if (route === '/sign-up/code/passkey/options' || route === '/sign-up/code/passkey') {
+      if (!methods.includes('passkeys')) return oauth(403, 'method_disabled');
+      const checked = await checkCode({ ...body, code: undefined }, 'sign-up', true);
+      if (checked instanceof Response) return checked;
+      if (!checked.flow.verified) return oauth(400, 'flow_expired', { error_description: 'This has expired. Start again.' });
+      const pending = checked.flow.signUp;
+      if (pending === undefined) return oauth(400, 'invalid_link');
+      if (route.endsWith('/options')) return json(200, { options: { challenge: secret(), rp: { id: 'acme.test', name: 'Acme' }, user: { id: secret(), name: checked.flow.email, displayName: checked.flow.email } } }, { 'cache-control': 'no-store' });
+      if (typeof body['response'] !== 'object' || body['response'] === null) return oauth(400, 'passkey_refused');
+      emailFlows.delete(checked.handle);
+      const workspaces = pending.workspace === null ? [] : [{ id: id('ws'), name: typeof pending.workspace === 'string' ? pending.workspace : '', role: 'OWNER' }];
+      const person = addPerson({ email: checked.flow.email, password: secret(), firstName: pending.firstName, lastName: pending.lastName, workspaces });
+      if (checked.flow.request !== undefined) checked.flow.request.used = true;
+      return toWorkspace(person, checked.flow.request?.challenge ?? (checked.flow.challenge as string), workspaces[0]?.id ?? null, checked.flow.request, false, { amr: 'email' });
+    }
     if (route === '/sign-up/code') {
       const checked = await checkCode(body, 'sign-up', true);
       if (checked instanceof Response) return checked;
       const pending = checked.flow.signUp;
       if (pending === undefined) return oauth(400, 'invalid_link');
+      if (body['passkey_first'] === true && methods.includes('passkeys') && pending.password === null && typeof body['password'] !== 'string') {
+        return oauth(400, 'passkey_offered', { error_description: 'Create a passkey to finish signing up.', verified: true, passkey: true, password: methods.includes('password') ? { minLength: 8, maxLength: 128 } : null });
+      }
       let password = pending.password;
       if (password === null && methods.includes('password')) {
         if (typeof body['password'] !== 'string') return oauth(400, 'password_required', { error_description: 'Choose a password to finish signing up.', verified: true, password: { minLength: 8, maxLength: 128 } });

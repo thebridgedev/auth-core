@@ -4,7 +4,7 @@ import { call, type Fetch } from './core/http.js';
 import { ROUTES } from './core/routes.js';
 import { readJson, storageKey, type BridgeStorage } from './core/storage.js';
 import { createPkce, isS256Challenge } from './core/util.js';
-import { createPasskeys, type PasskeyAfterReset, type WebAuthnCeremonies } from './passkeys.js';
+import { ceremonyError, createPasskeys, type PasskeyAfterReset, type WebAuthnCeremonies } from './passkeys.js';
 import type { Session } from './session.js';
 import type { SignInPlace } from './sign-in-place.js';
 
@@ -181,11 +181,24 @@ export interface EmailCodeStep<Done> {
  * A sign-up's code. `verify(code)` finishes the sign-up; a sign-up started without a password, on an app that
  * takes passwords, fails with `invalid` (`password_required`) once the code is right: the address is proved, so ask
  * for the password (the app's rules: `options().password`) and finish with `choosePassword`.
+ *
+ * Passkey first: `verify(code, undefined, { passkeyFirst: true })`, on an app with passkeys and a browser that can make
+ * them (`passkeys.supported()`), fails with `invalid` (`passkey_offered`) once the code is right, with nothing made yet.
+ * Offer "Create a passkey" (`createPasskey`), with "Set a password instead" (`choosePassword`) when the app takes
+ * passwords, or else going on without one (`finishWithoutPasskey`). The code is not typed again for any of them.
  */
 export interface SignUpCodeStep extends EmailCodeStep<SignInStep> {
-  verify(code: string, password?: string): Promise<SignInStep>;
-  /** After `password_required`: finishes the sign-up with the password, without the code. */
+  verify(code: string, password?: string, options?: { readonly passkeyFirst?: boolean }): Promise<SignInStep>;
+  /** After `password_required` or `passkey_offered`: finishes the sign-up with the password, without the code. */
   choosePassword(password: string): Promise<SignInStep>;
+  /**
+   * After `passkey_offered`: makes the new account's passkey on this device (Face ID, Touch ID, Windows Hello, a phone or a
+   * security key) and finishes the sign-up with it, with no password. A closed dialog fails with `cancelled` and makes
+   * nothing: the person may try again or choose a password, with the same code.
+   */
+  createPasskey(name?: string): Promise<SignInStep>;
+  /** After `passkey_offered` on an app without passwords: finishes the sign-up with neither; the person signs in by email. */
+  finishWithoutPasskey(): Promise<SignInStep>;
   resend(): Promise<SignUpCodeStep>;
 }
 
@@ -715,15 +728,30 @@ export function createSignIn(deps: SignInDeps) {
 
   /** A sign-up's code step: the code finishes the sign-up; a password asked for afterwards finishes it without the code. */
   function signUpCodeStep(answer: CodeAnswer | undefined, verifier: string): SignUpCodeStep {
-    const finish = async (flow: string, body: Readonly<Record<string, unknown>>) => {
-      const done = await post(ROUTES.signUpCode, { flow, code_verifier: verifier, ...body });
+    const finish = async (flow: string, body: Readonly<Record<string, unknown>>, route: (typeof ROUTES)[keyof typeof ROUTES] = ROUTES.signUpCode) => {
+      const done = await post(route, { flow, code_verifier: verifier, ...body });
       return typeof done?.redirect_uri === 'string' ? signInSteps(done, '') : signInSteps(done, verifier);
     };
     let flow = '';
+    const createPasskey = async (name?: string): Promise<SignInStep> => {
+      if (!deps.ceremonies.supported()) throw new BridgeError('not-supported', 'This browser cannot use passkeys.');
+      const asked = (await post(ROUTES.signUpPasskeyOptions, { flow, code_verifier: verifier })) as { options?: unknown } | undefined;
+      if (asked?.options === null || typeof asked?.options !== 'object') throw new BridgeError('unavailable', 'Bridge did not send the passkey options.');
+      let response: Record<string, unknown>;
+      try {
+        response = await deps.ceremonies.create(asked.options as Record<string, unknown>);
+      } catch (error) {
+        throw ceremonyError(error);
+      }
+      return finish(flow, { response, ...(name === undefined || name === '' ? {} : { name }) }, ROUTES.signUpPasskey);
+    };
     const wrap = (step: EmailCodeStep<SignInStep>): SignUpCodeStep => ({
       ...step,
-      verify: (code: string, password?: string) => finish(flow, { code: code.replace(/\s/g, ''), ...(password === undefined ? {} : { password }) }),
+      verify: (code: string, password?: string, options?: { readonly passkeyFirst?: boolean }) =>
+        finish(flow, { code: code.replace(/\s/g, ''), ...(password === undefined ? {} : { password }), ...(options?.passkeyFirst === true ? { passkey_first: true } : {}) }),
       choosePassword: (password: string) => finish(flow, { password }),
+      createPasskey,
+      finishWithoutPasskey: () => finish(flow, {}),
       resend: async () => {
         const again = await post(ROUTES.signUpResend, { flow });
         flow = typeof again?.flow === 'string' ? again.flow : flow;

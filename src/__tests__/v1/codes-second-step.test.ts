@@ -96,6 +96,38 @@ describe('email codes: signing up and forgot password', () => {
     expect(Object.keys(last.body as object).sort()).toEqual(['code_verifier', 'flow', 'password']);
   });
 
+  it('passkey first (TBP-862): asked for, the right code offers a passkey; it makes the account with no password, or a password instead, without the code again', async () => {
+    const created: Record<string, unknown>[] = [];
+    const ceremonies = { supported: () => true, autofillSupported: () => Promise.resolve(false), create: (options: Record<string, unknown>) => (created.push(options), Promise.resolve({ id: 'cred', type: 'public-key', response: {} })), get: () => Promise.reject(new Error('not used')), cancel: () => undefined };
+    const { fake } = issuerWithPeople({ emailConfirmation: 'code', methods: ['password', 'magicLink', 'passkeys'] });
+    const client = clientOn(fake, { webauthn: ceremonies } as never);
+    const step = await client.signUp.start({ email: 'erin@acme.test' });
+    if (!('verify' in step)) throw new Error('expected the code step');
+    await expect(step.verify(fake.lastCode('erin@acme.test')!, undefined, { passkeyFirst: true })).rejects.toMatchObject({ code: 'passkey_offered' });
+    expect(fake.requests.filter((request) => request.path.endsWith('/sign-up/code')).at(-1)?.body).toMatchObject({ passkey_first: true });
+    await expect(step.createPasskey('Laptop')).resolves.toMatchObject({ done: true });
+    expect(created).toHaveLength(1);
+    const made = fake.requests.filter((request) => request.path.endsWith('/sign-up/code/passkey')).at(-1)!;
+    expect(Object.keys(made.body as object).sort()).toEqual(['code_verifier', 'flow', 'name', 'response']);
+    expect(client.session.get()).toMatchObject({ status: 'signed-in', user: { email: 'erin@acme.test' } });
+    // Without the flag the password is asked as before; after the offer, a password finishes it instead.
+    const other = clientOn(fake, { webauthn: ceremonies } as never);
+    const plain = await other.signUp.start({ email: 'finn@acme.test' });
+    if (!('verify' in plain)) throw new Error('expected the code step');
+    await expect(plain.verify(fake.lastCode('finn@acme.test')!)).rejects.toMatchObject({ code: 'password_required' });
+    await expect(plain.choosePassword(PASSWORD)).resolves.toMatchObject({ done: true });
+  });
+
+  it('passkey first where the browser has no passkeys: createPasskey fails with not-supported and sends nothing', async () => {
+    const { fake } = issuerWithPeople({ emailConfirmation: 'code', methods: ['password', 'passkeys'] });
+    const client = clientOn(fake, { webauthn: { supported: () => false, autofillSupported: () => Promise.resolve(false), create: () => Promise.reject(new Error('no')), get: () => Promise.reject(new Error('no')), cancel: () => undefined } } as never);
+    const step = await client.signUp.start({ email: 'gus@acme.test' });
+    if (!('verify' in step)) throw new Error('expected the code step');
+    await expect(step.verify(fake.lastCode('gus@acme.test')!, undefined, { passkeyFirst: true })).rejects.toMatchObject({ code: 'passkey_offered' });
+    await expect(step.createPasskey()).rejects.toMatchObject({ kind: 'not-supported' });
+    expect(fake.requests.some((request) => request.path.includes('/sign-up/code/passkey'))).toBe(false);
+  });
+
   it('forgot password on a code app: the code gives a reset token, the new password signs nobody in', async () => {
     const { fake } = issuerWithPeople({ emailConfirmation: 'code' });
     const client = clientOn(fake);

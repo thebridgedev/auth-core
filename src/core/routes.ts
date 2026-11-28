@@ -164,6 +164,9 @@ export const ROUTES = {
   emailCodeVerify: route('POST', 'email_code_verify'),
   emailCodeResend: route('POST', 'email_code', '/resend'),
   signUpCode: route('POST', 'sign_up_code'),
+  // Passkey first at sign-up: once the code was right, the new account's passkey, made on this device.
+  signUpPasskeyOptions: route('POST', 'sign_up_code', '/passkey/options'),
+  signUpPasskey: route('POST', 'sign_up_code', '/passkey'),
   signUpResend: route('POST', 'sign_up', '/resend'),
   passwordForgotVerify: route('POST', 'password_forgot_verify'),
   passwordForgotResend: route('POST', 'password_forgot', '/resend'),

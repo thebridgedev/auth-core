@@ -2,7 +2,7 @@
   "about": "A pinned copy of the endpoints Bridge's public API promises, from Bridge's API contract: each one's method, path, callers and the body fields it accepts. The contract test checks every route the SDK calls, and the fields it sends, against it. To update: copy the contract's endpoints at a newer commit and change `source`.",
   "source": {
     "file": "tools/access/public-api.json",
-    "commit": "c443583bcd10d0c877a0beccb86bec4de7764bec"
+    "commit": "7cf5ed4fc0a531d508f81f096e152239d2c53594"
   },
   "endpoints": [
     {
@@ -212,6 +212,7 @@
         "service:mcp"
       ],
       "fields": [
+        "assistants",
         "companyLogin",
         "locale",
         "logo",
@@ -1035,6 +1036,7 @@
         "person"
       ],
       "fields": [
+        "assistants",
         "companyLogin",
         "joinRole",
         "locale",
@@ -1219,6 +1221,7 @@
         "defaultReturn",
         "logo",
         "main",
+        "mcp",
         "mode",
         "name",
         "privacyPolicy",
@@ -1261,6 +1264,7 @@
         "defaultReturn",
         "logo",
         "main",
+        "mcp",
         "mode",
         "name",
         "privacyPolicy",
@@ -1451,6 +1455,7 @@
         "confirmPasskeys",
         "defaultReturn",
         "main",
+        "mcp",
         "mode",
         "relatedOrigins",
         "signIn"
@@ -3680,6 +3685,25 @@
     },
     {
       "method": "POST",
+      "path": "/v2/identity-access/apps/{appId}/device-authorization",
+      "public": true,
+      "callers": [],
+      "fields": [
+        "client_id",
+        "scope"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/identity-access/apps/{appId}/device/request",
+      "public": true,
+      "callers": [],
+      "fields": [
+        "user_code"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/v2/identity-access/apps/{appId}/email-code",
       "public": true,
       "callers": [],
@@ -4102,7 +4126,8 @@
         "secondStep",
         "signUp",
         "signUpPlan",
-        "social"
+        "social",
+        "tools"
       ]
     },
     {
@@ -4224,7 +4249,30 @@
         "code",
         "code_verifier",
         "flow",
+        "passkey_first",
         "password"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/identity-access/apps/{appId}/sign-up/code/passkey",
+      "public": true,
+      "callers": [],
+      "fields": [
+        "code_verifier",
+        "flow",
+        "name",
+        "response"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/identity-access/apps/{appId}/sign-up/code/passkey/options",
+      "public": true,
+      "callers": [],
+      "fields": [
+        "code_verifier",
+        "flow"
       ]
     },
     {
@@ -4289,6 +4337,7 @@
         "client_secret",
         "code",
         "code_verifier",
+        "device_code",
         "grant_type",
         "key",
         "redirect_uri",
@@ -4304,6 +4353,36 @@
       "public": false,
       "callers": [
         "person"
+      ],
+      "fields": []
+    },
+    {
+      "method": "DELETE",
+      "path": "/v2/identity-access/apps/{appId}/users/{userId}/connections",
+      "public": false,
+      "callers": [
+        "person",
+        "service:mcp"
+      ],
+      "fields": []
+    },
+    {
+      "method": "GET",
+      "path": "/v2/identity-access/apps/{appId}/users/{userId}/connections",
+      "public": false,
+      "callers": [
+        "person",
+        "service:mcp"
+      ],
+      "fields": []
+    },
+    {
+      "method": "DELETE",
+      "path": "/v2/identity-access/apps/{appId}/users/{userId}/connections/{sessionId}",
+      "public": false,
+      "callers": [
+        "person",
+        "service:mcp"
       ],
       "fields": []
     },
@@ -4330,6 +4409,16 @@
     {
       "method": "POST",
       "path": "/v2/identity-access/apps/{appId}/users/{userId}/second-step/reset",
+      "public": false,
+      "callers": [
+        "person",
+        "service:mcp"
+      ],
+      "fields": []
+    },
+    {
+      "method": "DELETE",
+      "path": "/v2/identity-access/apps/{appId}/users/{userId}/sessions",
       "public": false,
       "callers": [
         "person",
@@ -4767,7 +4856,8 @@
         "secondStep",
         "signUp",
         "signUpPlan",
-        "social"
+        "social",
+        "tools"
       ]
     },
     {
