@@ -384,6 +384,8 @@ export function createBridge(options: BridgeOptions) {
         },
         team: accounts.team,
         sessions: accounts.sessions,
+        /** Agents asking the person to approve an action: the person's list, and their answer. */
+        approvals: accounts.approvals,
         billing,
         /** Signs out here, in every tab, and at Bridge. Stays where it is: see `logout` to choose where the person goes. */
         signOut: () => session.signOut(),

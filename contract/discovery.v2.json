@@ -89,7 +89,10 @@
         "invites": "https://bridge.test/v2/identity-access/invites",
         "invite_preview": "https://bridge.test/v2/identity-access/apps/app-1/invites/preview",
         "sign_in_page": "https://bridge.test/sign-in/app-1/",
-        "sign_in_requests": "https://bridge.test/v2/identity-access/apps/app-1/sign-in-requests"
+        "sign_in_requests": "https://bridge.test/v2/identity-access/apps/app-1/sign-in-requests",
+        "approval_requests": "https://bridge.test/v2/identity-access/approval-requests",
+        "approvals": "https://bridge.test/v2/identity-access/approvals",
+        "approval_sign_in": "https://bridge.test/v2/identity-access/apps/app-1/approval-requests/sign-in"
       }
     }
   }

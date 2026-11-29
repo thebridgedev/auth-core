@@ -43,7 +43,7 @@ export { initiatedSignIn, isHostedReturn } from './hosted.js';
 export type { HostedStartOptions, InitiatedSignIn } from './hosted.js';
 
 export { USER_LANGUAGES } from './accounts.js';
-export type { Invite, Me, MeUpdate, Member, MemberUpdate, MyWorkspace, Page, ProfileField, Role, UserLanguage, Workspace, WorkspaceUpdate } from './accounts.js';
+export type { Approval, Invite, Me, MeUpdate, Member, MemberUpdate, MyWorkspace, Page, ProfileField, Role, UserLanguage, Workspace, WorkspaceUpdate } from './accounts.js';
 export { FlagSet, STANDARD_FLAGS } from './flags.js';
 export type { FlagReason, FlagResult, FlagsStatus, Hint } from './flags.js';
 export { DEFAULT_MANAGE_ROUTE, ENTITLEMENT_FLAG_PREFIX, entitlementFlag, isLimitReached, quotaExceededBody, snapshotOf } from './quota.js';

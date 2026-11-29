@@ -841,4 +841,6 @@ export {
   scopesAllowDelete,
   PROTECTED_RESOURCE_METADATA_PATH,
 } from './mcp.js';
+export { approvalFlag, createApprovals } from './approvals.js';
+export type { ApprovalRequest, ApprovalResult, ApprovalSubject, ApprovalsOptions, BridgeApprovals } from './approvals.js';
 export type { McpCaller, McpCheck, McpGuard, McpGuardOptions, McpRefusal, McpRequestLike, ProtectedResourceMetadata, ProtectedResourceOptions } from './mcp.js';

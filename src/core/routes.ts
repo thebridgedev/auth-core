@@ -66,7 +66,10 @@ export type EndpointName =
   | 'live'
   | 'live_visitor'
   | 'live_connection'
-  | 'events_and_logs';
+  | 'events_and_logs'
+  | 'approval_requests'
+  | 'approvals'
+  | 'approval_sign_in';
 
 /** Where each endpoint is in Bridge's API contract. */
 export const CONTRACT_PATHS: Readonly<Record<EndpointName, string>> = {
@@ -120,6 +123,9 @@ export const CONTRACT_PATHS: Readonly<Record<EndpointName, string>> = {
   live_visitor: '/v2/live/apps/{appId}',
   live_connection: '/v2/live/apps/{appId}/connection',
   events_and_logs: '/v2/events-and-logs',
+  approval_requests: '/v2/identity-access/approval-requests',
+  approvals: '/v2/identity-access/approvals',
+  approval_sign_in: '/v2/identity-access/apps/{appId}/approval-requests/sign-in',
 };
 
 export interface Route {
@@ -227,6 +233,16 @@ export const ROUTES = {
   // The signed-in person's own password: whether it may go, and removing it.
   accountPassword: route('GET', 'account_password'),
   accountPasswordRemove: route('DELETE', 'account_password'),
+
+  // Agents ask the person to approve an action: the app's server asks, polls and redeems with its key; the
+  // signed-in person lists theirs and answers.
+  approvalRequest: route('POST', 'approval_requests'),
+  approvalPoll: route('POST', 'approval_requests', '/poll'),
+  approvalRedeem: route('POST', 'approval_requests', '/redeem'),
+  approvals: route('GET', 'approvals'),
+  approvalAnswer: route('POST', 'approvals', '/{approvalId}'),
+  // The hosted page's step from an approval's email link: a sign-in request back to the page's approve/ step.
+  approvalSignIn: route('POST', 'approval_sign_in'),
 
   // Accounts.
   me: route('GET', 'accounts', '/me'),
