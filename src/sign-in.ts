@@ -208,8 +208,11 @@ export interface EmailCodeStep<Done> {
  */
 export interface SignUpCodeStep extends EmailCodeStep<SignInStep> {
   verify(code: string, password?: string, options?: { readonly passkeyFirst?: boolean }): Promise<SignInStep>;
-  /** After `password_required` or `passkey_offered`: finishes the sign-up with the password, without the code. */
-  choosePassword(password: string): Promise<SignInStep>;
+  /**
+   * After `password_required` or `passkey_offered`: finishes the sign-up with the password, without the code. A password
+   * from a public leak fails with `password-leaked`; on Warn, call again with `{ acceptLeaked: true }` once the person confirms.
+   */
+  choosePassword(password: string, options?: { readonly acceptLeaked?: boolean }): Promise<SignInStep>;
   /**
    * After `passkey_offered`: makes the new account's passkey on this device (Face ID, Touch ID, Windows Hello, a phone or a
    * security key) and finishes the sign-up with it, with no password. A closed dialog fails with `cancelled` and makes
@@ -863,7 +866,7 @@ export function createSignIn(deps: SignInDeps) {
       ...step,
       verify: (code: string, password?: string, options?: { readonly passkeyFirst?: boolean }) =>
         finish(flow, { code: code.replace(/\s/g, ''), ...(password === undefined ? {} : { password }), ...(options?.passkeyFirst === true ? { passkey_first: true } : {}) }),
-      choosePassword: (password: string) => finish(flow, { password }),
+      choosePassword: (password: string, options?: { readonly acceptLeaked?: boolean }) => finish(flow, { password, ...(options?.acceptLeaked === true ? { acceptLeaked: true } : {}) }),
       createPasskey,
       finishWithoutPasskey: () => finish(flow, {}),
       resend: async () => {

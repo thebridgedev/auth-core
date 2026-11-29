@@ -800,6 +800,8 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
       if (password === null && methods.includes('password')) {
         if (typeof body['password'] !== 'string') return oauth(400, 'password_required', { error_description: 'Choose a password to finish signing up.', verified: true, password: { minLength: 8, maxLength: 128 } });
         if ([...body['password']].length < 8) return oauth(400, 'password_rules', { error_description: 'Use at least 8 characters.', failed: ['minLength'] });
+        const leakedLater = leakedRefusal(body['password'], body['acceptLeaked']);
+        if (leakedLater !== null) return leakedLater;
         password = body['password'];
       }
       emailFlows.delete(checked.handle);

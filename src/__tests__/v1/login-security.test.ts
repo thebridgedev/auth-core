@@ -116,6 +116,18 @@ describe('leaked passwords (TBP-85)', () => {
     await expect(client.password.set(reset, LEAKED, { acceptLeaked: true })).resolves.toEqual({ afterReset: null });
   });
 
+  it('on Warn, a leaked password chosen after the sign-up code is refused until the person confirms it (M42 with M43)', async () => {
+    const { fake } = issuerWithPeople({ emailConfirmation: 'code' });
+    fake.leakPasswords([LEAKED], 'warn');
+    const step = await clientOn(fake).signUp.start({ email: 'erin@acme.test' });
+    if (!('verify' in step)) throw new Error('expected the code step');
+    await expect(step.verify(fake.lastCode('erin@acme.test')!)).rejects.toMatchObject({ code: 'password_required' });
+    await expect(step.choosePassword(LEAKED)).rejects.toMatchObject({ kind: 'password-leaked', leakedPasswords: 'warn' });
+    await expect(step.choosePassword(LEAKED, { acceptLeaked: true })).resolves.toMatchObject({ done: true });
+    const last = fake.requests.filter((request) => request.path.endsWith('/sign-up/code')).at(-1)!;
+    expect(last.body).toMatchObject({ password: LEAKED, acceptLeaked: true });
+  });
+
   it('on Refuse, confirming does not help', async () => {
     const { fake } = issuerWithPeople();
     fake.leakPasswords([LEAKED], 'refuse');
