@@ -8,8 +8,23 @@ bridge auth methods
 bridge auth methods list
 bridge auth methods enable <method>
 bridge auth methods disable <method>
+bridge auth methods passkey-offer
 bridge auth config
 bridge auth password-policy
+bridge auth token-lifetime
+bridge auth email-confirmation [choice]
+bridge auth mfa
+bridge auth mfa show
+bridge auth mfa set
+bridge auth mfa dry-run
+bridge auth providers
+bridge auth providers list
+bridge auth providers set <provider>
+bridge auth sign-up-protection [mode]
+bridge auth flagged-sign-ups
+bridge auth sign-up-counts
+bridge auth leaked-passwords [mode]
+bridge auth admin-notices [on|off]
 bridge app
 bridge app list
 bridge app create
@@ -23,6 +38,16 @@ bridge app address
 bridge app address list
 bridge app address add <url>
 bridge app address remove <url>
+bridge app main [origin]
+bridge app related-origins
+bridge app sign-in
+bridge app mode [mode]
+bridge app tools
+bridge app tools set
+bridge app mcp
+bridge app mcp list
+bridge app mcp add <url>
+bridge app mcp remove <url>
 bridge key
 bridge key list
 bridge key create
@@ -104,6 +129,7 @@ bridge privilege update <privilege>
 bridge privilege delete <privilege>
 bridge workspace
 bridge workspace list
+bridge workspace limit [number]
 bridge member
 bridge member list
 bridge member get <member>
@@ -126,6 +152,18 @@ bridge user get
 bridge user invite
 bridge user update
 bridge user remove
+bridge user passkeys
+bridge user passkeys list <email>
+bridge user passkeys remove <email> <passkeyId>
+bridge user mfa-reset <user>
+bridge user suspension
+bridge user suspend
+bridge user resume
+bridge user change-email <newEmail>
+bridge user connections <user>
+bridge user disconnect <user> [connectionId]
+bridge user delete <user>
+bridge user sign-out-everywhere <user>
 bridge token
 bridge token list
 bridge token create
@@ -139,6 +177,10 @@ bridge event auth-attempts
 bridge setup
 bridge setup communication
 bridge setup status
+bridge domain
+bridge domain list
+bridge domain block <domain>
+bridge domain unblock <domain>
 bridge doctor
 bridge info
 bridge info app
@@ -154,12 +196,14 @@ bridge guide mechanisms
 bridge guide orientation
 bridge guide fit-together
 bridge guide integration-success
+bridge guide mcp-and-cli
 bridge guide decision <domain>
 bridge guide svelte [feature]
+bridge guide nestjs [feature]
+bridge guide javascript [feature]
 bridge guide react [feature]
 bridge guide angular [feature]
 bridge guide nextjs [feature]
-bridge guide nestjs [feature]
 bridge guide express [feature]
 bridge guide add-login
 bridge guide add-paid-plan
@@ -170,3 +214,5 @@ bridge guide verify-setup
 bridge guide whats-wrong
 bridge check
 bridge check gates
+bridge check mcp
+bridge update
