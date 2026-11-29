@@ -34,9 +34,11 @@ export { needsRecheck } from './recheck.js';
 export type { EmailChange, EmailChangeConfirmed, EmailChangeReverted, EmailChangeStarted, MyLogin, PendingEmailChange } from './email-change.js';
 export type { Recheck, RecheckMethod } from './recheck.js';
 export type { PasskeyInfo, PasskeySignInInput, WebAuthnCeremonies } from './passkeys.js';
-export type { AcceptedInvite, EmailLink, EmailLinkWindow, HandoffInput, HandoffStep, InvitePreview, InviteSignUpInput, SignInInput, SignInNotes, SignInOptions, SignInStep, SignUpAttribution, SignUpInput, SocialProvider, SocialReturn, SocialStartInput, WorkspaceChoice, CompanyLinkRequired, CompanyLoginStart, CompanyReturn, EmailCodeStep, PasswordResetToken, SecondStepMethod, SignUpCodeStep, PasswordRules } from './sign-in.js';
+export type { AcceptedInvite, EmailLink, EmailLinkWindow, HandoffInput, HandoffStep, InvitePreview, InviteSignUpInput, LinkPreview, SignInInput, SignInNotes, SignInOptions, SignInStep, SignUpAttribution, SignUpInput, SocialProvider, SocialReturn, SocialStartInput, WorkspaceChoice, CompanyLinkRequired, CompanyLoginStart, CompanyReturn, EmailCodeStep, PasswordResetToken, SecondStepMethod, SignUpCodeStep, PasswordRules } from './sign-in.js';
 export { HANDOFF_CALLBACK_PATH, handoffReturnUrl, isLoopbackRedirect, readHandoffRequest } from './handoff.js';
 export type { HandoffRequest } from './handoff.js';
+export { ownDestination } from './logout.js';
+export type { LogoutOptions, LogoutResult } from './logout.js';
 export { initiatedSignIn, isHostedReturn } from './hosted.js';
 export type { HostedStartOptions, InitiatedSignIn } from './hosted.js';
 

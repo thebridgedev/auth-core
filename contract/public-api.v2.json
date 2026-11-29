@@ -2,7 +2,50 @@
   "about": "A pinned copy of the endpoints Bridge's public API promises, from Bridge's API contract: each one's method, path, callers and the body fields it accepts. The contract test checks every route the SDK calls, and the fields it sends, against it. To update: copy the contract's endpoints at a newer commit and change `source`.",
   "source": {
     "file": "tools/access/public-api.json",
-    "commit": "7cf5ed4fc0a531d508f81f096e152239d2c53594"
+    "commit": "3ae3237677faf6f006502f40d099c24316855be8",
+    "note": "bridge-server feat/tbp-835-security: M42 + M43 + M45 merged (TBP-835)"
+  },
+  "alsoFrom": {
+    "commit": "711adf82b922cdb2cf616a3e99314b9e6ddcaa90",
+    "endpoints": [
+      "GET /v2/billing/payer/gate",
+      "POST /v2/billing/usage/holds",
+      "DELETE /v2/billing/usage/holds/{holdId}",
+      "POST /v2/billing/usage/holds/{holdId}/confirm",
+      "GET /v2/billing/usage/quota/{metric}"
+    ]
+  },
+  "alsoFromBatch": {
+    "commit": "9324bf507e01742743d75e47e831d347144d5f72",
+    "note": "bridge-server batch-login-polish (TBP-870, TBP-864, TBP-55): the language field on the email requests, and POST links/preview",
+    "endpoints": [
+      "POST /v2/identity-access/apps/{appId}/links/preview"
+    ]
+  },
+  "alsoFromLater": {
+    "commit": "bridge-server branch parity/p1-h (key doors of the app, branding and setup signals)",
+    "endpoints": [
+      "GET /v2/events-and-logs/audit",
+      "GET /v2/app-registry/app",
+      "PATCH /v2/app-registry/app",
+      "GET /v2/app-registry/branding",
+      "PATCH /v2/app-registry/branding",
+      "GET /v2/events-and-logs/setup-signals"
+    ]
+  },
+  "alsoFromSignIn": {
+    "commit": "bridge-server (social sign-in and the text-message second step)",
+    "endpoints": [
+      "GET /v2/identity-access/apps/{appId}/federated/{provider}/return",
+      "POST /v2/identity-access/apps/{appId}/second-step",
+      "POST /v2/identity-access/apps/{appId}/second-step/resend",
+      "POST /v2/identity-access/apps/{appId}/second-step/reset",
+      "POST /v2/identity-access/apps/{appId}/second-step/setup",
+      "PUT /v2/identity-access/apps/{appId}/sign-in-settings/providers/{provider}",
+      "POST /v2/identity-access/apps/{appId}/social/finish",
+      "POST /v2/identity-access/apps/{appId}/social/start",
+      "PUT /v2/identity-access/sign-in-settings/providers/{provider}"
+    ]
   },
   "endpoints": [
     {
@@ -155,7 +198,9 @@
         "person",
         "service:mcp"
       ],
-      "fields": []
+      "fields": [
+        "reason"
+      ]
     },
     {
       "method": "GET",
@@ -493,7 +538,9 @@
       ],
       "fields": [
         "consentsToPrivacyPolicy",
+        "customFields",
         "firstName",
+        "language",
         "lastName",
         "onboarded",
         "phoneNumber"
@@ -530,6 +577,7 @@
         "customParams",
         "email",
         "firstName",
+        "language",
         "lastName",
         "muteNotifications",
         "onboarded",
@@ -570,6 +618,7 @@
         "customParams",
         "enabled",
         "firstName",
+        "language",
         "lastName",
         "onboarded",
         "phoneNumber",
@@ -1003,7 +1052,8 @@
       "path": "/v2/accounts/users/{userId}/resume",
       "public": false,
       "callers": [
-        "app_key"
+        "app_key",
+        "service:mcp"
       ],
       "fields": []
     },
@@ -1012,9 +1062,12 @@
       "path": "/v2/accounts/users/{userId}/suspend",
       "public": false,
       "callers": [
-        "app_key"
+        "app_key",
+        "service:mcp"
       ],
-      "fields": []
+      "fields": [
+        "reason"
+      ]
     },
     {
       "method": "DELETE",
@@ -1201,6 +1254,7 @@
         "onboardingFlow",
         "privacyPolicyUrl",
         "redirectUris",
+        "supportContact",
         "termsOfServiceUrl",
         "uiUrl",
         "websiteUrl"
@@ -1236,6 +1290,7 @@
         "privacyPolicy",
         "relatedOrigins",
         "signIn",
+        "supportContact",
         "termsOfService",
         "website"
       ]
@@ -1279,6 +1334,7 @@
         "privacyPolicy",
         "relatedOrigins",
         "signIn",
+        "supportContact",
         "termsOfService",
         "website"
       ]
@@ -3827,6 +3883,15 @@
     },
     {
       "method": "POST",
+      "path": "/v2/identity-access/apps/{appId}/links/preview",
+      "public": true,
+      "callers": [],
+      "fields": [
+        "token"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/v2/identity-access/apps/{appId}/magic-link",
       "public": true,
       "callers": [],
@@ -3835,6 +3900,7 @@
         "code_challenge",
         "code_challenge_method",
         "email",
+        "language",
         "link_address",
         "redirect_uri",
         "request"
@@ -3873,7 +3939,8 @@
       "fields": [
         "code_challenge",
         "code_challenge_method",
-        "email"
+        "email",
+        "language"
       ]
     },
     {
@@ -3918,6 +3985,7 @@
       "public": true,
       "callers": [],
       "fields": [
+        "acceptLeaked",
         "code_challenge",
         "code_challenge_method",
         "password",
@@ -3943,6 +4011,7 @@
       "callers": [],
       "fields": [
         "email",
+        "language",
         "link_address"
       ]
     },
@@ -4123,8 +4192,10 @@
         "service:mcp"
       ],
       "fields": [
+        "adminNotices",
         "companyLogin",
         "emailConfirmation",
+        "leakedPasswords",
         "lifetimes",
         "methods",
         "mfa",
@@ -4135,6 +4206,8 @@
         "secondStep",
         "signUp",
         "signUpPlan",
+        "signUpProtection",
+        "signUpTerms",
         "social",
         "tools"
       ]
@@ -4233,6 +4306,7 @@
       "public": true,
       "callers": [],
       "fields": [
+        "acceptLeaked",
         "attribution",
         "code_challenge",
         "code_challenge_method",
@@ -4240,13 +4314,17 @@
         "currency",
         "email",
         "firstName",
+        "formMs",
         "interval",
         "invite",
+        "language",
         "lastName",
         "link_address",
         "password",
         "plan",
         "request",
+        "turnstileToken",
+        "website",
         "workspace"
       ]
     },
@@ -4300,6 +4378,7 @@
       "public": true,
       "callers": [],
       "fields": [
+        "acceptLeaked",
         "code_verifier",
         "password",
         "token"
@@ -4329,6 +4408,7 @@
         "currency",
         "intent",
         "interval",
+        "language",
         "plan",
         "provider",
         "redirect_uri",
@@ -4701,6 +4781,7 @@
       "fields": [
         "code_challenge",
         "code_challenge_method",
+        "language",
         "link_address"
       ]
     },
@@ -4854,8 +4935,10 @@
         "service:mcp"
       ],
       "fields": [
+        "adminNotices",
         "companyLogin",
         "emailConfirmation",
+        "leakedPasswords",
         "lifetimes",
         "methods",
         "mfa",
@@ -4866,6 +4949,8 @@
         "secondStep",
         "signUp",
         "signUpPlan",
+        "signUpProtection",
+        "signUpTerms",
         "social",
         "tools"
       ]

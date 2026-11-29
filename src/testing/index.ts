@@ -98,6 +98,13 @@ export interface FakeIssuerOptions {
    * loopback IP on any port). @default none
    */
   readonly returns?: readonly string[];
+  /** The two pages the sign-in options list as `signUpNotice` (the terms line). @default none: no line */
+  readonly signUpNotice?: { readonly terms: string; readonly privacy: string };
+  /**
+   * What the sign-in options say about signing out: a value, or a function asked on each read, so a test can
+   * change it, fail it (throw: the options answer 503) or hold it (a promise that never settles). @default none listed
+   */
+  readonly signOut?: { readonly page: string | null; readonly origins: readonly string[] } | (() => { readonly page: string | null; readonly origins: readonly string[] } | Promise<{ readonly page: string | null; readonly origins: readonly string[] }>);
   /**
    * An app in production whose sign-in request returns to the person's own machine (localhost): the answer carries
    * `confirm_return: true`, so the page asks for a click before going back. @default false
@@ -307,7 +314,16 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
   const links = new Map<string, { purpose: 'sign-up' | 'reset' | 'magic-link' | 'passkey-setup' | 'recheck'; email: string; afterReset?: boolean; session?: string; challenge?: string; request?: SignInRequest; expiresAt?: number; signUp?: { password: string; firstName: string | null; lastName: string | null; workspace: string | boolean | null; existing?: string } }>();
   /** People whose password breaks the app's rules since it went to production, and which rules. */
   const mustChange = new Map<string, readonly string[]>();
-  const sentLinks: { to: string; purpose: string; token: string }[] = [];
+  // A link that was used: told apart from one that never was, as Bridge's preview does.
+  const spentTokens = new Set<string>();
+  const dropLink = links.delete.bind(links);
+  links.delete = (key: string) => {
+    if (links.has(key)) spentTokens.add(key);
+    return dropLink(key);
+  };
+  const sentLinks: { to: string; purpose: string; token: string; language?: string }[] = [];
+  /** The language the screen named for the email being sent, when it named one. */
+  const screenLanguage = (body: Record<string, unknown>) => (typeof body['language'] === 'string' ? { language: body['language'] } : {});
   // Changing the address: the change waiting per person, each link's token, and the notices to old addresses.
   const emailChange = {
     offered: true,
@@ -917,11 +933,18 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
         return json(201, { request: id, expires_in: 600 });
       }
       if (route === '/sign-in-options' && method === 'GET') {
+        let signOut: { readonly page: string | null; readonly origins: readonly string[] } | undefined;
+        try {
+          signOut = typeof options.signOut === 'function' ? await options.signOut() : options.signOut;
+        } catch {
+          return json(503, { error: 'temporarily_unavailable', error_description: "The app's settings could not be read right now." });
+        }
         return json(200, {
           app: { id: appId },
           signUp: true,
           methods,
           social,
+          ...(options.signUpNotice === undefined ? {} : { signUpNotice: options.signUpNotice }),
           ...(options.emailConfirmation === undefined ? {} : { emailConfirmation }),
           ...(mfa === undefined ? {} : { secondStep: { on: true, methods: mfaMethods, rememberDeviceDays: rememberDays } }),
           ...(methods.includes('password') ? { password: { minLength: 8, maxLength: 128 } } : {}),
@@ -929,6 +952,7 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
           ...(options.signIn === undefined ? {} : { signIn: options.signIn }),
           ...(security.botCheckSiteKey === null ? {} : { botCheck: { provider: 'turnstile', siteKey: security.botCheckSiteKey } }),
           ...(security.supportContact === null ? {} : { supportContact: security.supportContact }),
+          ...(signOut === undefined ? {} : { signOut }),
         });
       }
       if (route === '/social/start') {
@@ -1016,7 +1040,7 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
           for (const [token, link] of links) if (link.purpose === 'magic-link' && link.email === email) links.delete(token);
           const token = secret();
           links.set(token, { purpose: 'magic-link', email, challenge: String(body['code_challenge']), ...(request === undefined ? {} : { request }), expiresAt: now() + 15 * 60 * 1000 });
-          sentLinks.push({ to: email, purpose: 'magic-link', token });
+          sentLinks.push({ to: email, purpose: 'magic-link', token, ...screenLanguage(body) });
         }
         return json(202, { next: 'verify_email' });
       }
@@ -1071,7 +1095,7 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
         if ([...people.values()].some((each) => each.email === email)) {
           const token = secret();
           links.set(token, { purpose: 'passkey-setup', email, challenge: String(body['code_challenge']), expiresAt: now() + 24 * 3600 * 1000 });
-          sentLinks.push({ to: email, purpose: 'passkey-setup', token });
+          sentLinks.push({ to: email, purpose: 'passkey-setup', token, ...screenLanguage(body) });
         }
         return json(202, { next: 'verify_email' });
       }
@@ -1127,6 +1151,14 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
         if (record !== undefined) endSession(record.session);
         return json(200, {});
       }
+      if (route === '/links/preview' && method === 'POST') {
+        const token = String(body['token']);
+        const link = links.get(token);
+        if (link === undefined) return json(200, { state: spentTokens.has(token) ? 'used' : 'expired' });
+        if (link.expiresAt !== undefined && link.expiresAt <= now()) return json(200, { state: 'expired' });
+        const step = { 'sign-up': 'verify-email', reset: 'reset-password', 'magic-link': 'magic-link', 'passkey-setup': 'passkey-setup', recheck: 'magic-link' }[link.purpose];
+        return json(200, { state: 'open', step });
+      }
       if (route === '/invites/preview' && method === 'POST') {
         const found = inviteFor(body['token']);
         if (typeof found === 'string') return json(200, { state: found === 'invite_revoked' ? 'revoked' : found === 'invite_used' ? 'used' : 'expired' });
@@ -1171,11 +1203,11 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
         const existing = [...people.values()].find((each) => each.email === email);
         if (existing === undefined) {
           links.set(token, { purpose: 'sign-up', email, challenge: String(body['code_challenge']), ...(request === undefined ? {} : { request }), signUp });
-          sentLinks.push({ to: email, purpose: 'verify-sign-up', token });
+          sentLinks.push({ to: email, purpose: 'verify-sign-up', token, ...screenLanguage(body) });
         } else if (security.workspaceLimit !== null) {
           // With a workspace limit set: the address is proved first, then a workspace is added below the limit, or the person is signed in at it.
           links.set(token, { purpose: 'sign-up', email, challenge: String(body['code_challenge']), ...(request === undefined ? {} : { request }), signUp: { ...signUp, existing: existing.id } });
-          sentLinks.push({ to: email, purpose: 'verify-sign-up', token });
+          sentLinks.push({ to: email, purpose: 'verify-sign-up', token, ...screenLanguage(body) });
         } else {
           sentLinks.push({ to: email, purpose: 'account-exists', token: '' });
         }
@@ -1206,7 +1238,7 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
         if ([...people.values()].some((each) => each.email === email)) {
           const token = secret();
           links.set(token, { purpose: 'reset', email });
-          sentLinks.push({ to: email, purpose: 'reset-password', token });
+          sentLinks.push({ to: email, purpose: 'reset-password', token, ...screenLanguage(body) });
         }
         return json(202, { next: 'verify_email' });
       }
