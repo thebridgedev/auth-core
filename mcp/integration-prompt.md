@@ -53,10 +53,10 @@ Every address Bridge sends a browser to must be registered. Add each one; never 
 |---|---|---|
 | The page origin (passkeys, `bridge.fetch`, Live) | `bridge app address add http://localhost:5173 --use browser-origin` | `update_app` allowedOrigins |
 | Where email links land (sign-up, reset, invites, magic links) | `bridge app address add http://localhost:5173/auth --use email-links` | `update_app` uiUrl |
-| A social or hosted sign-in return | `bridge app address add http://localhost:5173/auth/callback --use sign-in-return` | `add_redirect_uri` |
+| The default sign-in return (finishing a sign-up, an invite or a passkey link; a social or hosted sign-in) | `bridge app address add http://localhost:5173/auth/callback --use sign-in-return`, then `bridge app default-return http://localhost:5173/auth/callback` | `update_app` defaultCallbackUri |
 | Where payers return after checkout | `bridge app address add http://localhost:5173/billing --use checkout-return` | `update_app` checkoutReturnUrl |
 
-`bridge app address list` shows them. Add the production addresses the same way before going live (`bridge guide decision going-live`).
+Always set the default sign-in return: an app without one (an app made with `create_app` or `bridge app create` has none) refuses the last step of every sign-up with `redirect_uri is required: the app has no default sign-in return`. `bridge app address list` shows them, the default as `defaultReturn`. Add the production addresses the same way before going live (`bridge guide decision going-live`).
 
 ## 4. Sign-in in the app's own pages
 
