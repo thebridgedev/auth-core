@@ -467,6 +467,15 @@
       "fields": []
     },
     {
+      "method": "DELETE",
+      "path": "/v2/accounts/me",
+      "public": false,
+      "callers": [
+        "person"
+      ],
+      "fields": []
+    },
+    {
       "method": "GET",
       "path": "/v2/accounts/me",
       "public": false,
@@ -4298,6 +4307,7 @@
         "attribution",
         "code_challenge",
         "code_challenge_method",
+        "connect_request",
         "currency",
         "email",
         "firstName",

@@ -251,6 +251,12 @@ export interface SignUpInput {
    */
   readonly currency?: string;
   readonly interval?: 'day' | 'week' | 'month' | 'year';
+  /**
+   * The sign-in request this page is answering for a CLI or an assistant being connected (Bridge's dashboard keeps it in
+   * the tab). The address is then proved by an emailed code typed on this page, whatever the app's emails carry, so the
+   * sign-up works whichever device reads the email. The request is not spent: approve it after, as before.
+   */
+  readonly connectRequest?: string;
 }
 
 /** A sign-up's attribution: campaign tags as plain strings, and whether the visitor consented to marketing. */
@@ -839,6 +845,7 @@ export function createSignIn(deps: SignInDeps) {
           ...(input.attribution === undefined ? {} : { attribution: input.attribution }),
           ...(input.plan === undefined || input.plan === '' ? {} : { plan: input.plan }),
           ...(input.plan === undefined || input.plan === '' || !input.currency || !input.interval ? {} : { currency: input.currency, interval: input.interval }),
+          ...(input.connectRequest === undefined || input.connectRequest === '' ? {} : { connect_request: input.connectRequest }),
         });
         // An app set to codes: the code is typed here, so the verifier stays in memory and no link waits for it.
         if (answer?.next === 'verify_code') {
