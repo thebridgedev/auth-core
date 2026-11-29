@@ -330,7 +330,15 @@ export function createBridge(options: BridgeOptions) {
         /** Confirming it is you, for an action that wants a recent sign-in, without signing out. */
         recheck,
         workspaces: accounts.workspaces,
-        me: accounts.me,
+        me: {
+          ...accounts.me,
+          /** Deletes the person's own account, then signs out here and in every tab: the session ended at Bridge already. */
+          delete: async () => {
+            const answer = await accounts.me.delete();
+            await session.signOut();
+            return answer;
+          },
+        },
         team: accounts.team,
         sessions: accounts.sessions,
         billing,

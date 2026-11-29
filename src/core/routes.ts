@@ -212,6 +212,7 @@ export const ROUTES = {
   // Accounts.
   me: route('GET', 'accounts', '/me'),
   meUpdate: route('PATCH', 'accounts', '/me'),
+  meDelete: route('DELETE', 'accounts', '/me'),
   workspaces: route('GET', 'accounts', '/workspaces'),
   workspaceCreate: route('POST', 'accounts', '/workspaces'),
   workspace: route('GET', 'accounts', '/workspace'),
