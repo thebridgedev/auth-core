@@ -175,7 +175,7 @@ await bridge.workspaces.switch(workspaceId); // every tab follows
 
 ## The session
 
-- The access token lives in memory only. The refresh token and ID token are kept in `localStorage`, under a key for your issuer. Pass `storage` to keep them elsewhere.
+- Where each token is kept: see [Where tokens are kept](#where-tokens-are-kept) below.
 - The Bridge replaces the refresh token on every use. Tabs take turns: one tab refreshes and hands the new access token to the others, so two tabs never spend the same refresh token.
 - A hidden tab does not keep a session alive. It refreshes when it is looked at again.
 - When The Bridge cannot be reached, the session is kept and refreshed later. When the session ended (it expired, or was ended elsewhere), you get `signed-out` with the reason `session-ended`. When The Bridge refuses to renew it because the person was removed from the workspace or suspended, the reason is `access-removed`: ask them to sign in again.
@@ -186,6 +186,27 @@ Events: `ready`, `signed-in`, `signed-out`, `workspace-changed`, `session-stale`
 ```ts
 bridge.on('signed-out', ({ reason }) => goTo('/sign-in'));
 ```
+
+### Where tokens are kept
+
+- **The access token is never stored.** It lives in memory only and lasts 5 minutes (an app may set it shorter).
+- **The refresh token and the ID token are stored** in `localStorage` by default, one key per issuer (`bridge:<issuer>:…`), so a reload keeps the person signed in. Anything that can run script on your page can read them, so the rest of this list is what limits the damage.
+- **The refresh token is replaced on every use.** An old one still works for 30 seconds (tabs refreshing at once); after that, using it again ends the whole session. So once a stolen copy is used, the next refresh by either the thief or the person ends the session for both. A session ends after a week without use by default, and ending a session reaches every API within seconds.
+
+For nothing stored at all, keep the session in memory. It then lasts as long as the tab: a reload or a new tab signs the person in again.
+
+```ts
+import { createBridge, memoryStorage, localStorageAdapter } from '@nebulr-group/bridge-auth-core';
+
+const bridge = createBridge({
+  issuer: import.meta.env.PUBLIC_BRIDGE_ISSUER,
+  storage: memoryStorage(),
+  // Sign-up's email link usually opens in a new tab: keep only its short-lived PKCE verifier where every tab sees it.
+  signUpStorage: localStorageAdapter(),
+});
+```
+
+Any object with `get`, `set` and `remove` (each may return a promise) works as `storage`.
 
 ## Calling your own API
 
