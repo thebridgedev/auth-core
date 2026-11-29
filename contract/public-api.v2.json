@@ -5072,6 +5072,19 @@
       "fields": []
     },
     {
+      "method": "POST",
+      "path": "/v2/app-registry/packages-seen",
+      "public": false,
+      "callers": [
+        "app_key",
+        "person"
+      ],
+      "fields": [
+        "package",
+        "version"
+      ]
+    },
+    {
       "method": "GET",
       "path": "/v2/live/apps/{appId}/connection",
       "public": true,

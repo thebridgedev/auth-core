@@ -19,6 +19,9 @@ import { createRecheck } from './recheck.js';
 import { createHosted } from './hosted.js';
 import { createSecurity } from './security.js';
 import { createSignIn } from './sign-in.js';
+import { ROUTES } from './core/routes.js';
+import { call } from './core/http.js';
+import { VERSION } from './version.js';
 
 export interface BridgeOptions {
   /**
@@ -74,6 +77,12 @@ export interface BridgeOptions {
   readonly tokenOrigins?: readonly string[];
   /** How the issuer's metadata is read again after a failure. */
   readonly discovery?: DiscoveryOptions;
+  /**
+   * The packages built on this one, such as `{ name: 'bridge-svelte', version: '1.0.0-alpha.19' }`: each is said to Bridge
+   * once when the client starts, beside auth-core itself, so the app's command center shows which packages and versions
+   * it runs. Information only; nothing waits for it, and a failure is never an error.
+   */
+  readonly packages?: readonly { readonly name: string; readonly version: string }[];
   /** For tests: Web Locks, or null for none. */
   readonly locks?: LockManagerLike | null;
   /** For tests: how tabs talk, or null for not at all. */
@@ -199,6 +208,7 @@ export function createBridge(options: BridgeOptions) {
     session.events.on(name, (value) => events.emit(name, value as never));
   }
   session.events.on('signed-in', whoChanged);
+  session.events.on('signed-in', () => void reportPackages());
   session.events.on('signed-out', whoChanged);
   session.events.on('workspace-changed', whoChanged);
   live.on('*', (notice) => {
@@ -231,10 +241,37 @@ export function createBridge(options: BridgeOptions) {
       void quotas.refresh();
       void gate.refresh();
       void live.start();
+      void reportPackages();
     })().finally(() => {
       starting = null;
     });
     return starting;
+  }
+  /**
+   * Tells Bridge, once per start, which Bridge packages and versions this client runs: one small call per package,
+   * with the person's token, as soon as someone is signed in (at the start, or at the first sign-in), never waited for. An
+   * issuer that lists no such endpoint (an older Bridge) is not called; a failed call is dropped and never an error.
+   */
+  let reported = false;
+  async function reportPackages(): Promise<void> {
+    if (reported || session.state.get().status !== 'signed-in') return;
+    const found = discovery.current();
+    if (found === null || !found.offers(ROUTES.packageSeen)) return;
+    reported = true;
+    const url = found.url(ROUTES.packageSeen);
+    let token: string;
+    try {
+      token = await session.accessToken();
+    } catch {
+      reported = false;
+      return;
+    }
+    const seen = new Set<string>();
+    for (const each of [{ name: 'auth-core', version: VERSION }, ...(options.packages ?? [])]) {
+      if (seen.has(each.name)) continue;
+      seen.add(each.name);
+      void call(fetchFn, url, { method: 'POST', token, body: { package: each.name, version: each.version } }).catch(() => undefined);
+    }
   }
   function retryLater(error: unknown): void {
     onError(error);
