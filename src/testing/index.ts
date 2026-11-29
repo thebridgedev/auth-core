@@ -17,7 +17,7 @@ export interface FakePerson {
   readonly id: string;
   /** Changes only through an email change, both inboxes confirmed (or an admin's change). */
   email: string;
-  password: string;
+  password: string | null;
   firstName: string | null;
   lastName: string | null;
   readonly workspaces: { id: string; name: string; role: string; mfa?: boolean }[];
@@ -32,6 +32,10 @@ export interface FakePerson {
   /** The app's own fields on the profile, as `me` sends them. */
   /** The app's own fields on the profile, as `me` sends them; `editable` false is read-only (absent: editable, for short tests). */
   customFields?: { label: string; userLabel?: string; type: string; regex?: string; value: string | null; editable?: boolean }[];
+  /** With `mfa`: whether an authenticator app is set up (its current code: `authenticatorCode`). */
+  totp?: boolean;
+  /** With `mfa`: whether the person turned two-step verification on for themselves. */
+  mfaSelf?: boolean;
 }
 
 type FakeField = NonNullable<FakePerson['customFields']>[number];
@@ -95,6 +99,18 @@ export interface FakeIssuerOptions {
    */
   readonly returns?: readonly string[];
   /**
+   * An app in production whose sign-in request returns to the person's own machine (localhost): the answer carries
+   * `confirm_return: true`, so the page asks for a click before going back. @default false
+   */
+  readonly confirmReturn?: boolean;
+  /**
+   * The app's own sign-in page. Set, the passkey options asked for from Bridge's hosted page (an `Origin` that is the
+   * metadata's `sign_in_page`) are refused with 409 `passkey_on_app_page` and this address. @default none
+   */
+  readonly passkeysBelongTo?: string;
+  /** When a passkey is offered, as the app's settings say it: after a sign-in another way, and made automatically. @default both on */
+  readonly passkeyOffer?: { readonly afterSignIn: boolean; readonly automatic: boolean };
+  /**
    * Routes that want a recent sign-in, as `"METHOD /v2/path"`: called with a
    * token whose sign-in is older than `maxAgeSeconds` they answer 401
    * `identity-recheck`, as Bridge's do. See `signedInLongAgo`. @default none
@@ -107,6 +123,19 @@ export interface FakeIssuerOptions {
    * sign-in, sent to the person's phone (`lastText`), or a number to set up first. @default true
    */
   readonly secondStep?: boolean;
+  /**
+   * Where the app's users sign in, as its sign-in options publish it: `{ location, main, path, emailLinks,
+   * url, signedOutUrl }`. @default none (an app from before the setting)
+   */
+  readonly signIn?: Readonly<Record<string, unknown>>;
+  /** How the app's emails prove the address: `code` (six-digit codes, `lastCode`) or `link`. @default 'link' */
+  readonly emailConfirmation?: 'code' | 'link';
+  /**
+   * Two-step verification with its ways (an authenticator app, an email code, a text): set, a workspace with `mfa: true`,
+   * a person who turned it on, or every sign-in (`requiredIn: 'all'`) asks for the first way the person may use, and the
+   * Security settings routes answer. Unset, the second step is the text message only, as before.
+   */
+  readonly mfa?: { readonly methods?: readonly ('totp' | 'email' | 'sms')[]; readonly rememberDeviceDays?: number; readonly requiredIn?: 'workspaces' | 'all' };
 }
 
 /** A Child App's sign-in request, held by the issuer: its challenge, return and state. */
@@ -234,9 +263,30 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
   const codes = new Map<string, Code>();
   const flows = new Map<string, { user: string; challenge: string; request?: SignInRequest }>();
   const socialStates = new Map<string, { provider: string; intent: string; challenge: string; returnPage: string; request?: SignInRequest; used: boolean }>();
+  /** Links waiting for their person: the handle, the address's person (null for an address with none), the provider and the device's challenge. */
+  const waitingLinks = new Map<string, { person: string | null; provider: string; challenge: string; used: boolean }>();
+  /** The providers linked to each person by a waiting link. */
+  const linked = new Map<string, string[]>();
   const socialCodes = new Map<string, { email: string; verified: boolean; unconfirmed: boolean; state: string }>();
-  const secondSteps = new Map<string, { user: string; challenge: string; workspace: string; request?: SignInRequest; code: string | null; tries: number; settingUp: string | null }>();
+  const secondSteps = new Map<string, { user: string; challenge: string; workspace: string | null; request?: SignInRequest; code: string | null; tries: number; settingUp: string | null; method?: string; settingUpTotp?: boolean; amr?: string; sentAt?: number }>();
   const sentTexts: { to: string; code: string }[] = [];
+  // Email codes: each flow's code, what it is for, and every code "emailed".
+  const emailFlows = new Map<string, { purpose: 'sign-in' | 'sign-up' | 'reset'; email: string; challenge: string | null; code: string | null; tries: number; sentAt: number; expiresAt: number; request?: SignInRequest; signUp?: { password: string | null; firstName: string | null; lastName: string | null; workspace: string | boolean | null }; verified: boolean }>();
+  const sentCodes: { to: string; purpose: string; code: string }[] = [];
+  // Two-step verification with its ways: each person's authenticator code, recovery codes, remembered devices, order.
+  const mfa = options.mfa;
+  const mfaMethods = mfa?.methods ?? ['totp', 'email'];
+  const rememberDays = mfa?.rememberDeviceDays ?? 30;
+  const authenticator = new Map<string, string>();
+  const recoveryCodes = new Map<string, string[]>();
+  const devices = new Map<string, Set<string>>();
+  const firstWay = new Map<string, string>();
+  const pendingSecurity = new Map<string, { totp?: boolean; phone?: string; code?: string }>();
+  const expiredPasswords = new Set<string>();
+  const previousPasswords = new Map<string, string[]>();
+  const newCode = () => String(100000 + Math.floor(Math.random() * 900000));
+  const maskEmail = (email: string) => `${email.slice(0, 1)}…${email.slice(email.indexOf('@'))}`;
+  const emailConfirmation = options.emailConfirmation ?? 'link';
   const social = options.social ?? [];
   const returns = options.returns ?? [];
   const signInRequests = new Map<string, SignInRequest>();
@@ -245,8 +295,18 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
   const recentMs = (options.recheck?.maxAgeSeconds ?? 300) * 1000;
   // Passkeys: each ceremony's challenge, used once; each registered passkey, by its credential id.
   const passkeyChallenges = new Map<string, { purpose: 'sign-in' | 'register' | 'recheck'; pkce?: string; email?: string | null; user?: string; link?: string; request?: SignInRequest }>();
-  const passkeys = new Map<string, { id: string; user: string; name: string; createdAt: string; lastUsedAt: string | null }>();
-  const links = new Map<string, { purpose: 'sign-up' | 'reset' | 'magic-link' | 'passkey-setup' | 'recheck'; email: string; session?: string; challenge?: string; request?: SignInRequest; expiresAt?: number; signUp?: { password: string; firstName: string | null; lastName: string | null; workspace: string | boolean | null; existing?: string } }>();
+  const passkeys = new Map<string, { id: string; user: string; name: string; createdAt: string; lastUsedAt: string | null; usable?: boolean }>();
+  // The passkey offer's answers, per person: Not now until a time, or Don't ask again.
+  const passkeyOffer = options.passkeyOffer ?? { afterSignIn: true, automatic: true };
+  const offerAnswers = new Map<string, { until: number; never: boolean }>();
+  const offerFor = (user: string) => {
+    const answered = offerAnswers.get(user);
+    if (!methods.includes('passkeys') || [...passkeys.values()].some((each) => each.user === user) || answered?.never === true) return { offer: false, automatic: false };
+    return { offer: passkeyOffer.afterSignIn && (answered === undefined || answered.until <= now()), automatic: passkeyOffer.automatic };
+  };
+  const links = new Map<string, { purpose: 'sign-up' | 'reset' | 'magic-link' | 'passkey-setup' | 'recheck'; email: string; afterReset?: boolean; session?: string; challenge?: string; request?: SignInRequest; expiresAt?: number; signUp?: { password: string; firstName: string | null; lastName: string | null; workspace: string | boolean | null; existing?: string } }>();
+  /** People whose password breaks the app's rules since it went to production, and which rules. */
+  const mustChange = new Map<string, readonly string[]>();
   const sentLinks: { to: string; purpose: string; token: string }[] = [];
   // Changing the address: the change waiting per person, each link's token, and the notices to old addresses.
   const emailChange = {
@@ -330,14 +390,22 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
           ...(returns.length === 0 ? {} : { sign_in_page: `${origin}/sign-in/${appId}/`, sign_in_requests: `${at}/sign-in-requests` }),
           magic_link: `${at}/magic-link`,
           magic_link_verify: `${at}/magic-link/verify`,
+          email_code: `${at}/email-code`,
+          email_code_verify: `${at}/email-code/verify`,
+          sign_up_code: `${at}/sign-up/code`,
+          password_forgot_verify: `${at}/password/forgot/verify`,
+          security: `${v2}/identity-access/second-step`,
+          password_change: `${v2}/identity-access/password/change`,
           passkey_sign_in_options: `${at}/passkeys/sign-in/options`,
           passkey_sign_in: `${at}/passkeys/sign-in`,
           passkey_setup_link: `${at}/passkeys/setup-link`,
           passkey_setup_options: `${at}/passkeys/setup/options`,
           passkey_setup: `${at}/passkeys/setup`,
           passkeys: `${v2}/identity-access/passkeys`,
+          account_password: `${v2}/identity-access/password`,
           social_start: `${at}/social/start`,
           social_finish: `${at}/social/finish`,
+          social_link: `${v2}/identity-access/social/link`,
           second_step: `${at}/second-step`,
           recheck: `${v2}/identity-access/recheck`,
           ...(emailChange.offered
@@ -416,7 +484,58 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
     return json(200, { next: 'second_step', flow: handle, phone: `${phone.slice(0, 3)} •••• ${phone.slice(-2)}`, sent: true });
   }
 
-  function toWorkspace(person: FakePerson, challenge: string, requested: string | null, request?: SignInRequest, sms = false): Response {
+  /** The ways of the second step a person may use now, the first one first (an email code only after another first factor). */
+  function usableWays(person: FakePerson, amr: string): string[] {
+    const has: Record<string, boolean> = { totp: person.totp === true, sms: typeof person.phone === 'string', email: amr !== 'email' };
+    const order = [firstWay.get(person.id), 'totp', 'sms', 'email'].filter((each): each is string => each !== undefined);
+    return [...new Set(order)].filter((method) => mfaMethods.includes(method as 'totp') && has[method]);
+  }
+
+  /** Asks for the second step by `method`, as Bridge does: the app's code, or a code sent by email or text. */
+  function askWay(handle: string, person: FakePerson, method: string): Response {
+    const step = secondSteps.get(handle);
+    if (step === undefined) return oauth(400, 'flow_expired');
+    const others = { methods: usableWays(person, step.amr ?? 'pwd'), remember_days: rememberDays, recovery: (recoveryCodes.get(person.id)?.length ?? 0) > 0 };
+    step.method = method;
+    step.code = null;
+    step.tries = 0;
+    if (method === 'totp') return json(200, { next: 'second_step', flow: handle, method, ...others });
+    if (method === 'sms') {
+      const texted = textCode(handle, person.phone ?? '');
+      step.method = 'sms';
+      return json(200, { next: 'second_step', flow: handle, method, phone: `${(person.phone ?? '').slice(0, 3)} •••• ${(person.phone ?? '').slice(-2)}`, sent: texted.ok, expires_in: 600, ...others });
+    }
+    step.code = newCode();
+    step.sentAt = now();
+    sentCodes.push({ to: person.email, purpose: 'second-step', code: step.code });
+    return json(200, { next: 'second_step', flow: handle, method: 'email', email: maskEmail(person.email), sent: true, expires_in: 600, resend_in: 60, ...others });
+  }
+
+  /** Ten recovery codes, made the first time a way is set up. */
+  function giveRecovery(person: FakePerson): string[] | null {
+    if ((recoveryCodes.get(person.id)?.length ?? 0) > 0) return null;
+    const made = Array.from({ length: 10 }, (_, index) => `RC${String(index).padStart(2, '0')}-${secret().slice(0, 4).toUpperCase()}`);
+    recoveryCodes.set(person.id, [...made]);
+    return made;
+  }
+
+  function securityView(person: FakePerson) {
+    return {
+      available: true,
+      requiredIn: mfa?.requiredIn ?? 'workspaces',
+      allowed: mfaMethods,
+      on: person.mfaSelf === true || mfa?.requiredIn === 'all',
+      self: person.mfaSelf === true,
+      methods: usableWays(person, 'pwd').map((method, index) => ({ method, first: index === 0, ...(method === 'sms' ? { phone: `${(person.phone ?? '').slice(0, 3)} •••• ${(person.phone ?? '').slice(-2)}`, setUpAt: null } : {}), ...(method === 'totp' ? { setUpAt: null } : {}), ...(method === 'email' ? { email: maskEmail(person.email) } : {}) })),
+      setUp: person.totp === true || typeof person.phone === 'string',
+      recoveryCodesLeft: recoveryCodes.get(person.id)?.length ?? 0,
+      rememberedDevices: devices.get(person.id)?.size ?? 0,
+      rememberDeviceDays: rememberDays,
+      strongest: 'totp',
+    };
+  }
+
+  function toWorkspace(person: FakePerson, challenge: string, requested: string | null, request?: SignInRequest, sms = false, proof: { amr?: string; device?: unknown } = {}): Response {
     let workspace = requested;
     if (workspace === null) {
       if (person.workspaces.length > 1) {
@@ -427,8 +546,21 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
       workspace = person.workspaces[0]?.id ?? null;
     }
     if (workspace !== null && !person.workspaces.some((each) => each.id === workspace)) return oauth(403, 'access_denied', { reason: 'not_a_member' });
+    // Two-step verification with its ways: a remembered device skips it; otherwise the first way the person may use, or a setup.
+    const wanted = mfa !== undefined && !sms && (mfa.requiredIn === 'all' || person.mfaSelf === true || person.workspaces.some((each) => each.id === workspace && each.mfa === true));
+    if (wanted && !(typeof proof.device === 'string' && devices.get(person.id)?.has(proof.device) === true)) {
+      const handle = secret();
+      secondSteps.set(handle, { user: person.id, challenge, workspace, ...(request === undefined ? {} : { request }), code: null, tries: 0, settingUp: null, amr: proof.amr ?? 'pwd' });
+      const usable = usableWays(person, proof.amr ?? 'pwd');
+      if (usable.length === 0) {
+        const setup = mfaMethods.filter((each) => each !== 'email');
+        if (setup.length === 0) return oauth(403, 'second_step_unavailable', { error_description: "This account has no way to finish the second step that the app allows. Ask the app's admin to reset your two-step verification." });
+        return json(200, { next: 'second_step_setup', flow: handle, methods: setup });
+      }
+      return askWay(handle, person, usable[0] as string);
+    }
     // A workspace that requires a second step: a code by text message first, on an app that offers it.
-    if (workspace !== null && !sms && person.workspaces.some((each) => each.id === workspace && each.mfa === true)) {
+    if (mfa === undefined && workspace !== null && !sms && person.workspaces.some((each) => each.id === workspace && each.mfa === true)) {
       if (options.secondStep === false) return oauth(403, 'insufficient_user_authentication', { needs: 'second_step' });
       const handle = secret();
       secondSteps.set(handle, { user: person.id, challenge, workspace, ...(request === undefined ? {} : { request }), code: null, tries: 0, settingUp: null });
@@ -438,7 +570,7 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
     const code = secret();
     if (request !== undefined) {
       codes.set(code, { user: person.id, workspace, challenge: request.challenge, redirectUri: request.redirectUri, used: false, session: null });
-      return json(200, { code, redirect_uri: request.redirectUri, state: request.state });
+      return json(200, { code, redirect_uri: request.redirectUri, state: request.state, ...(options.confirmReturn === true ? { confirm_return: true } : {}) });
     }
     codes.set(code, { user: person.id, workspace, challenge, used: false, session: null });
     return json(200, { code });
@@ -535,7 +667,7 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
     passkeys.set(credential, { id: credential, user, name: typeof name === 'string' && name !== '' ? name : 'Passkey', createdAt: new Date(now()).toISOString(), lastUsedAt: null });
     return { id: credential };
   }
-  const passkeyView = (each: { id: string; name: string; createdAt: string; lastUsedAt: string | null }) => ({ id: each.id, name: each.name, createdAt: each.createdAt, lastUsedAt: each.lastUsedAt, deviceType: 'multiDevice', backedUp: true, aaguid: '00000000-0000-0000-0000-000000000000' });
+  const passkeyView = (each: { id: string; name: string; createdAt: string; lastUsedAt: string | null; usable?: boolean; user?: string }) => ({ id: each.id, name: each.name, createdAt: each.createdAt, lastUsedAt: each.lastUsedAt, deviceType: 'multiDevice', backedUp: true, aaguid: '00000000-0000-0000-0000-000000000000', authenticator: { name: 'Passkey', icon: null }, credentialId: each.id, rpId: 'localhost', userHandle: base64url(each.user ?? ''), usable: each.usable !== false });
 
   function channelsFor(who: { session: Session; person: FakePerson } | null) {
     const channels = [{ kind: 'app', name: `/app/${appId}` }];
@@ -556,6 +688,186 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
     return { fetchAgain: false, notices: frames, cursor: frames.at(-1)?.cursor ?? cursor };
   }
 
+  /** Starts an email code: the code screen, the same whether or not a code was sent. */
+  function codeScreen(purpose: 'sign-in' | 'sign-up' | 'reset', email: string, challenge: string | null, send: boolean, request?: SignInRequest, signUp?: { password: string | null; firstName: string | null; lastName: string | null; workspace: string | boolean | null }): Response {
+    const handle = secret();
+    const code = send ? newCode() : null;
+    emailFlows.set(handle, { purpose, email, challenge, code, tries: 0, sentAt: now(), expiresAt: now() + 600_000, ...(request === undefined ? {} : { request }), ...(signUp === undefined ? {} : { signUp }), verified: false });
+    if (code !== null) sentCodes.push({ to: email, purpose, code });
+    return json(202, { next: 'verify_code', flow: handle, email: maskEmail(email), expires_in: 600, resend_in: 60 }, { 'cache-control': 'no-store' });
+  }
+
+  /** A typed email code, checked as Bridge does: five tries, 10 minutes, on the device that asked. The flow, or why not. */
+  async function checkCode(body: Record<string, unknown>, purpose: string, needsDevice: boolean): Promise<Response | { handle: string; flow: NonNullable<ReturnType<typeof emailFlows.get>> }> {
+    const handle = String(body['flow']);
+    const flow = emailFlows.get(handle);
+    if (flow === undefined || flow.purpose !== purpose) return oauth(400, 'flow_expired', { error_description: 'This has expired. Start again.' });
+    if (needsDevice) {
+      const presented = typeof body['code_verifier'] === 'string' ? await s256(body['code_verifier']) : null;
+      if (presented !== flow.challenge) return oauth(400, 'wrong_device', { error_description: 'Type the code on the device you asked for it on.' });
+    }
+    if (flow.verified && body['code'] === undefined) return { handle, flow };
+    if (flow.tries >= 5 || flow.expiresAt <= now()) return oauth(400, 'code_expired', { error_description: 'The code has expired or was tried too many times. Ask for a new one.' });
+    flow.tries += 1;
+    if (flow.code === null || String(body['code']) !== flow.code) {
+      const left = 5 - flow.tries;
+      return oauth(400, 'wrong_code', { error_description: left > 0 ? `Wrong code, ${String(left)} ${left === 1 ? 'try' : 'tries'} left.` : 'Wrong code. It was tried too many times: ask for a new one.', tries_left: left });
+    }
+    flow.verified = true;
+    return { handle, flow };
+  }
+
+  /** The email-code routes: a sign-in's, a sign-up's and forgot password's, with their new codes. Null for any other route. */
+  async function emailCodeRoute(route: string, body: Record<string, unknown>): Promise<Response | null> {
+    const resend = (purpose: string) => {
+      const flow = emailFlows.get(String(body['flow']));
+      if (flow === undefined || flow.purpose !== purpose) return oauth(400, 'flow_expired');
+      const wait = Math.ceil((flow.sentAt + 60_000 - now()) / 1000);
+      if (wait > 0) return oauth(429, 'too_soon', { error_description: `You can ask for a new code in ${String(wait)} seconds.`, retry_after: wait });
+      flow.sentAt = now();
+      flow.tries = 0;
+      flow.expiresAt = now() + 600_000;
+      if (flow.code !== null) {
+        flow.code = newCode();
+        sentCodes.push({ to: flow.email, purpose, code: flow.code });
+      }
+      return json(202, { next: 'verify_code', flow: String(body['flow']), email: maskEmail(flow.email), expires_in: 600, resend_in: 60 });
+    };
+    if (route === '/email-code') {
+      if (!methods.includes('magicLink')) return oauth(403, 'method_disabled');
+      if (emailConfirmation !== 'code') return oauth(403, 'method_disabled', { error_description: 'The app sends sign-in links, not codes.' });
+      if (body['code_challenge_method'] !== 'S256' || typeof body['code_challenge'] !== 'string') return oauth(400, 'invalid_request');
+      const request = openRequest(body);
+      if (request instanceof Response) return request;
+      const email = String(body['email']).toLowerCase();
+      return codeScreen('sign-in', email, body['code_challenge'], [...people.values()].some((each) => each.email === email), request);
+    }
+    if (route === '/email-code/resend') return resend('sign-in');
+    if (route === '/sign-up/resend') return resend('sign-up');
+    if (route === '/password/forgot/resend') return resend('reset');
+    if (route === '/email-code/verify') {
+      const checked = await checkCode(body, 'sign-in', true);
+      if (checked instanceof Response) return checked;
+      emailFlows.delete(checked.handle);
+      const person = [...people.values()].find((each) => each.email === checked.flow.email) as FakePerson;
+      if (checked.flow.request !== undefined) {
+        if (checked.flow.request.used) return oauth(400, 'invalid_request_uri');
+        checked.flow.request.used = true;
+      }
+      return toWorkspace(person, checked.flow.request?.challenge ?? (checked.flow.challenge as string), null, checked.flow.request, false, { amr: 'email', device: body['device'] });
+    }
+    // Passkey first at sign-up: the new account's passkey, once the code was right; any answer makes it, with no password.
+    if (route === '/sign-up/code/passkey/options' || route === '/sign-up/code/passkey') {
+      if (!methods.includes('passkeys')) return oauth(403, 'method_disabled');
+      const checked = await checkCode({ ...body, code: undefined }, 'sign-up', true);
+      if (checked instanceof Response) return checked;
+      if (!checked.flow.verified) return oauth(400, 'flow_expired', { error_description: 'This has expired. Start again.' });
+      const pending = checked.flow.signUp;
+      if (pending === undefined) return oauth(400, 'invalid_link');
+      if (route.endsWith('/options')) return json(200, { options: { challenge: secret(), rp: { id: 'acme.test', name: 'Acme' }, user: { id: secret(), name: checked.flow.email, displayName: checked.flow.email } } }, { 'cache-control': 'no-store' });
+      if (typeof body['response'] !== 'object' || body['response'] === null) return oauth(400, 'passkey_refused');
+      emailFlows.delete(checked.handle);
+      const workspaces = pending.workspace === null ? [] : [{ id: id('ws'), name: typeof pending.workspace === 'string' ? pending.workspace : '', role: 'OWNER' }];
+      const person = addPerson({ email: checked.flow.email, password: secret(), firstName: pending.firstName, lastName: pending.lastName, workspaces });
+      if (checked.flow.request !== undefined) checked.flow.request.used = true;
+      return toWorkspace(person, checked.flow.request?.challenge ?? (checked.flow.challenge as string), workspaces[0]?.id ?? null, checked.flow.request, false, { amr: 'email' });
+    }
+    if (route === '/sign-up/code') {
+      const checked = await checkCode(body, 'sign-up', true);
+      if (checked instanceof Response) return checked;
+      const pending = checked.flow.signUp;
+      if (pending === undefined) return oauth(400, 'invalid_link');
+      if (body['passkey_first'] === true && methods.includes('passkeys') && pending.password === null && typeof body['password'] !== 'string') {
+        return oauth(400, 'passkey_offered', { error_description: 'Create a passkey to finish signing up.', verified: true, passkey: true, password: methods.includes('password') ? { minLength: 8, maxLength: 128 } : null });
+      }
+      let password = pending.password;
+      if (password === null && methods.includes('password')) {
+        if (typeof body['password'] !== 'string') return oauth(400, 'password_required', { error_description: 'Choose a password to finish signing up.', verified: true, password: { minLength: 8, maxLength: 128 } });
+        if ([...body['password']].length < 8) return oauth(400, 'password_rules', { error_description: 'Use at least 8 characters.', failed: ['minLength'] });
+        password = body['password'];
+      }
+      emailFlows.delete(checked.handle);
+      const workspaces = pending.workspace === null ? [] : [{ id: id('ws'), name: typeof pending.workspace === 'string' ? pending.workspace : '', role: 'OWNER' }];
+      const person = addPerson({ email: checked.flow.email, password: password ?? secret(), firstName: pending.firstName, lastName: pending.lastName, workspaces });
+      if (checked.flow.request !== undefined) checked.flow.request.used = true;
+      return toWorkspace(person, checked.flow.request?.challenge ?? (checked.flow.challenge as string), workspaces[0]?.id ?? null, checked.flow.request, false, { amr: 'email' });
+    }
+    if (route === '/password/forgot/verify') {
+      const checked = await checkCode(body, 'reset', false);
+      if (checked instanceof Response) return checked;
+      emailFlows.delete(checked.handle);
+      const token = secret();
+      links.set(token, { purpose: 'reset', email: checked.flow.email });
+      return json(200, { next: 'reset_password', token, expires_in: 600 }, { 'cache-control': 'no-store' });
+    }
+    return null;
+  }
+
+  /** The second step with its ways: a code, a recovery code, another way, an authenticator app set up on the way, a new code. */
+  async function secondStepWays(route: string, handle: string, step: NonNullable<ReturnType<typeof secondSteps.get>>, person: FakePerson, body: Record<string, unknown>): Promise<Response> {
+    if (route === '/second-step/method') {
+      const chosen = String(body['method']);
+      if (!usableWays(person, step.amr ?? 'pwd').includes(chosen)) return oauth(400, 'method_not_allowed');
+      return askWay(handle, person, chosen);
+    }
+    if (route === '/second-step/setup') {
+      if (body['method'] === 'totp') {
+        if (!mfaMethods.includes('totp')) return oauth(400, 'method_not_allowed');
+        step.settingUpTotp = true;
+        step.method = 'totp';
+        authenticator.set(person.id, newCode());
+        return json(200, { next: 'second_step', flow: handle, method: 'totp', setup: { secret: 'JBSW Y3DP EHPK 3PXP', uri: `otpauth://totp/Fake:${encodeURIComponent(person.email)}?secret=JBSWY3DPEHPK3PXP&issuer=Fake` } });
+      }
+      const phone = String(body['phone']).replace(/[\s\-().]/g, '');
+      if (!/^\+[1-9]\d{6,14}$/.test(phone)) return oauth(400, 'invalid_phone', { error_description: 'Enter your phone number with its country code, such as +46 70 123 45 67.' });
+      step.settingUp = phone;
+      step.method = 'sms';
+      return textCode(handle, phone);
+    }
+    if (route === '/second-step/resend') {
+      if (step.method === 'totp') return oauth(400, 'invalid_request', { error_description: 'An authenticator app makes its own codes: open it for the current one.' });
+      if (step.method === 'email') {
+        const wait = Math.ceil(((step.sentAt ?? 0) + 60_000 - now()) / 1000);
+        if (wait > 0) return oauth(429, 'too_soon', { error_description: `You can ask for a new code in ${String(wait)} seconds.`, retry_after: wait });
+        return askWay(handle, person, 'email');
+      }
+      return textCode(handle, step.settingUp ?? person.phone ?? '');
+    }
+    if (route === '/second-step/reset') return oauth(400, 'invalid_request');
+    const extras: Record<string, unknown> = {};
+    if (typeof body['recovery_code'] === 'string') {
+      const left = recoveryCodes.get(person.id) ?? [];
+      if (!left.includes(body['recovery_code'])) return oauth(400, 'wrong_recovery_code', { error_description: 'That recovery code is not right, or it was used already.' });
+      recoveryCodes.set(person.id, left.filter((each) => each !== body['recovery_code']));
+      extras['recovery_codes_left'] = left.length - 1;
+    } else {
+      if (step.tries >= 5) return oauth(400, 'code_expired', { error_description: 'The code has expired or was tried too many times. Ask for a new one.' });
+      step.tries += 1;
+      const expected = step.method === 'totp' ? (authenticator.get(person.id) ?? null) : step.code;
+      if (expected === null || body['code'] !== expected) return oauth(400, 'wrong_code', { error_description: 'The code is not right.', tries_left: 5 - step.tries });
+      if (step.settingUpTotp === true) {
+        person.totp = true;
+        firstWay.set(person.id, 'totp');
+      }
+      if (step.settingUp !== null) {
+        person.phone = step.settingUp;
+        firstWay.set(person.id, 'sms');
+      }
+      if (step.settingUpTotp === true || step.settingUp !== null) {
+        const recovery = giveRecovery(person);
+        if (recovery !== null) extras['recovery_codes'] = recovery;
+      }
+    }
+    if (body['remember'] === true && rememberDays > 0) {
+      const device = secret() + secret();
+      devices.set(person.id, new Set([...(devices.get(person.id) ?? []), device]));
+      Object.assign(extras, { remember_device: device, remember_days: rememberDays });
+    }
+    secondSteps.delete(handle);
+    const answer = toWorkspace(person, step.challenge, step.workspace, step.request, true);
+    return json(answer.status, { ...((await answer.json()) as object), ...extras });
+  }
+
   async function handle(method: string, url: URL, headers: Headers, body: Record<string, unknown>): Promise<Response> {
     const path = url.pathname;
     if (method === 'GET' && path === `/identity-access/apps/${appId}/.well-known/openid-configuration`) return json(200, metadata());
@@ -567,7 +879,7 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
           const flow = flows.get(body['flow']);
           flows.delete(body['flow']);
           if (flow === undefined) return oauth(400, 'flow_expired');
-          return toWorkspace(people.get(flow.user) as FakePerson, flow.challenge, String(body['workspace']), flow.request);
+          return toWorkspace(people.get(flow.user) as FakePerson, flow.challenge, String(body['workspace']), flow.request, false, { device: body['device'] });
         }
         const request = openRequest(body);
         if (request instanceof Response) return request;
@@ -576,10 +888,24 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
         const person = [...people.values()].find((each) => each.email === String(body['email']).toLowerCase());
         if (person === undefined || person.password !== body['password']) return oauth(400, 'wrong_credentials');
         if (security.suspended.has(person.id)) return suspendedRefusal();
-        const leaked = security.leaked.has(person.password);
+        const leaked = security.leaked.has(person.password ?? '');
         if (leaked && security.leakedMode === 'refuse') return oauth(403, 'password_change_required', { reason: 'leaked_password', error_description: 'This password has appeared in a public data leak. Set a new one with the recovery link.' });
+        const broken = mustChange.get(person.email);
+        if (broken !== undefined) {
+          // The password is right, but no longer enough: no code, a link to choose a new one, and the request not spent.
+          const token = secret();
+          links.set(token, { purpose: 'reset', email: person.email });
+          sentLinks.push({ to: person.email, purpose: 'reset-password', token });
+          return oauth(403, 'password_change_required', { error_description: "This app's password rules changed and your password no longer meets them. A link to choose a new one was sent to your address.", failed: broken, next: 'reset_password' });
+        }
+        if (expiredPasswords.has(person.email)) {
+          const token = secret();
+          links.set(token, { purpose: 'reset', email: person.email });
+          sentLinks.push({ to: person.email, purpose: 'reset-password', token });
+          return oauth(403, 'password_change_required', { reason: 'expired', error_description: "Your password has expired. We've sent you a link to choose a new one.", failed: [], next: 'reset_password' });
+        }
         if (request !== undefined) request.used = true;
-        const reply = toWorkspace(person, request?.challenge ?? String(body['code_challenge']), typeof body['workspace'] === 'string' ? body['workspace'] : null, request);
+        const reply = toWorkspace(person, request?.challenge ?? String(body['code_challenge']), typeof body['workspace'] === 'string' ? body['workspace'] : null, request, false, { amr: 'pwd', device: body['device'] });
         return leaked ? withFields(reply, { password_leaked: true }) : reply;
       }
       if (route === '/sign-in-requests' && returns.length > 0) {
@@ -596,7 +922,11 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
           signUp: true,
           methods,
           social,
+          ...(options.emailConfirmation === undefined ? {} : { emailConfirmation }),
+          ...(mfa === undefined ? {} : { secondStep: { on: true, methods: mfaMethods, rememberDeviceDays: rememberDays } }),
           ...(methods.includes('password') ? { password: { minLength: 8, maxLength: 128 } } : {}),
+          ...(methods.includes('passkeys') ? { passkeyOffer } : {}),
+          ...(options.signIn === undefined ? {} : { signIn: options.signIn }),
           ...(security.botCheckSiteKey === null ? {} : { botCheck: { provider: 'turnstile', siteKey: security.botCheckSiteKey } }),
           ...(security.supportContact === null ? {} : { supportContact: security.supportContact }),
         });
@@ -623,15 +953,19 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
           // sign-up is proved by Bridge's own link first, which only this device's verifier finishes.
           // An address that has an account is never linked: it is answered as a password sign-up answers it (the same step, and the
           // email says the account exists), so nothing tells the page which it is.
-          if ([...people.values()].some((each) => each.email === said.email)) {
+          // Link required: either way the answer carries a handle; only one for an address with an account links anything.
+          const holder = [...people.values()].find((each) => each.email === said.email) ?? null;
+          const link = secret();
+          waitingLinks.set(link, { person: holder?.id ?? null, provider: state.provider, challenge: state.challenge, used: false });
+          if (holder !== null) {
             sentLinks.push({ to: said.email, purpose: 'account-exists', token: '' });
-            return json(202, { next: 'verify_email', email: said.email });
+            return json(202, { next: 'verify_email', email: said.email, link });
           }
           if (state.intent !== 'sign-up') return oauth(400, 'no_account', { error_description: 'There is no account for this address yet. Sign up first.' });
           const token = secret();
           links.set(token, { purpose: 'sign-up', email: said.email, challenge: state.challenge, ...(state.request === undefined ? {} : { request: state.request }), signUp: { password: secret(), firstName: null, lastName: null, workspace: null } });
           sentLinks.push({ to: said.email, purpose: 'verify-sign-up', token });
-          return json(202, { next: 'verify_email', email: said.email });
+          return json(202, { next: 'verify_email', email: said.email, link });
         }
         if (!said.verified) return oauth(400, 'email_not_verified', { error_description: "Your account's email address is not verified there." });
         let person = [...people.values()].find((each) => each.email === said.email);
@@ -647,6 +981,7 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
         const step = secondSteps.get(handle);
         if (step === undefined) return oauth(400, 'flow_expired');
         const person = people.get(step.user) as FakePerson;
+        if (mfa !== undefined) return secondStepWays(route, handle, step, person, body);
         if (route === '/second-step/setup') {
           const phone = String(body['phone']).replace(/[\s\-().]/g, '');
           if (!/^\+[1-9]\d{6,14}$/.test(phone)) return oauth(400, 'invalid_phone', { error_description: 'Enter your phone number with its country code, such as +46 70 123 45 67.' });
@@ -705,10 +1040,15 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
         links.delete(String(body['token']));
         if (link.request !== undefined) link.request.used = true;
         const person = [...people.values()].find((each) => each.email === link.email) as FakePerson;
-        return toWorkspace(person, link.request?.challenge ?? (link.challenge as string), null, link.request);
+        return toWorkspace(person, link.request?.challenge ?? (link.challenge as string), null, link.request, false, { amr: 'email', device: body['device'] });
       }
+      const coded = await emailCodeRoute(route, body);
+      if (coded !== null) return coded;
       if (route.startsWith('/passkeys/') && !methods.includes('passkeys')) return oauth(403, 'method_disabled', { error_description: 'The app does not offer passkey sign-in.' });
       if (route === '/passkeys/sign-in/options') {
+        if (options.passkeysBelongTo !== undefined && headers.get('origin') === origin) {
+          return oauth(409, 'passkey_on_app_page', { error_description: "Passkeys belong to the app's own domain. Continue on the app's sign-in page.", sign_in_url: options.passkeysBelongTo });
+        }
         const request = openRequest(body);
         if (request instanceof Response) return request;
         if (request === undefined && (body['code_challenge_method'] !== 'S256' || typeof body['code_challenge'] !== 'string')) return oauth(400, 'invalid_request');
@@ -746,6 +1086,8 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
         const kept = keepPasskey(body['response'], person.id, body['name']);
         if (kept instanceof Response) return kept;
         links.delete(String(body['token']));
+        // After a reset: one passkey, and nobody signed in.
+        if (link.afterReset === true) return json(201, { done: true, passkey: passkeyView({ ...(passkeys.get(kept.id) as { id: string; name: string; createdAt: string; lastUsedAt: string | null }), user: person.id }) });
         return toWorkspace(person, link.challenge as string, null);
       }
       if (route === '/token') {
@@ -802,6 +1144,17 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
         const person = addPerson({ email: found.email, password: String(body['password']), firstName: (body['firstName'] as string) ?? null, lastName: (body['lastName'] as string) ?? null });
         join(person, found);
         return toWorkspace(person, body['code_challenge'], found.workspace.id);
+      }
+      if (route === '/sign-up' && emailConfirmation === 'code') {
+        const email = String(body['email']).toLowerCase();
+        const request = openRequest(body);
+        if (request instanceof Response) return request;
+        const exists = [...people.values()].some((each) => each.email === email);
+        return codeScreen('sign-up', email, String(body['code_challenge']), !exists, request, exists ? undefined : { password: typeof body['password'] === 'string' ? body['password'] : null, firstName: (body['firstName'] as string) ?? null, lastName: (body['lastName'] as string) ?? null, workspace: (body['workspace'] as string | boolean) ?? null });
+      }
+      if (route === '/password/forgot' && emailConfirmation === 'code') {
+        const email = String(body['email']).toLowerCase();
+        return codeScreen('reset', email, null, [...people.values()].some((each) => each.email === email));
       }
       if (route === '/sign-up') {
         const email = String(body['email']).toLowerCase();
@@ -864,8 +1217,17 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
         if (leakedReset !== null) return leakedReset;
         links.delete(String(body['token']));
         const person = [...people.values()].find((each) => each.email === link.email) as FakePerson;
+        previousPasswords.set(person.id, [...(person.password === null ? [] : [person.password]), ...(previousPasswords.get(person.id) ?? [])]);
         person.password = String(body['password']);
+        mustChange.delete(person.email);
+        expiredPasswords.delete(person.email);
         for (const session of sessions.values()) if (session.user === person.id) endSession(session.id);
+        // A reset that named this browser's challenge hands back a pass for one passkey here, when one would be offered.
+        if (typeof body['code_challenge'] === 'string' && offerFor(person.id).offer) {
+          const pass = secret();
+          links.set(pass, { purpose: 'passkey-setup', email: person.email, challenge: body['code_challenge'], expiresAt: now() + 10 * 60 * 1000, afterReset: true });
+          return json(200, { done: true, passkeyPass: pass });
+        }
         return json(200, { done: true });
       }
       if (route === '/email-change/confirm' || route === '/email-change/revert') {
@@ -965,6 +1327,86 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
       sentLinks.push({ to: person.email, purpose: 'magic-link', token });
       return json(202, { next: 'verify_email' });
     }
+    if (path === '/v2/identity-access/password/change' && method === 'POST') {
+      if (body['current'] !== undefined) {
+        if (body['current'] !== person.password) return oauth(400, 'wrong_password', { error_description: 'Your current password is not right.' });
+      } else if (now() - who.authTime > 600_000) {
+        return oauth(403, 'insufficient_user_authentication', { error_description: 'Sign in again to change your password.', max_age: 600 });
+      }
+      const chosen = String(body['password'] ?? '');
+      if ([...chosen].length < 8) return oauth(400, 'password_rules', { error_description: 'Use at least 8 characters.', failed: ['minLength'] });
+      if (chosen === person.password || (previousPasswords.get(person.id) ?? []).includes(chosen)) return oauth(400, 'password_rules', { error_description: "You've used this password recently. Choose a different one.", failed: ['history'] });
+      previousPasswords.set(person.id, [...(person.password === null ? [] : [person.password]), ...(previousPasswords.get(person.id) ?? [])]);
+      person.password = chosen;
+      expiredPasswords.delete(person.email);
+      for (const other of sessions.values()) if (other.user === person.id && other.id !== session.id) endSession(other.id);
+      return json(200, { done: true });
+    }
+    if (path.startsWith('/v2/identity-access/second-step') && mfa !== undefined) {
+      const rest = path.slice('/v2/identity-access/second-step'.length);
+      const pending = pendingSecurity.get(person.id) ?? {};
+      if (rest === '' && method === 'GET') return json(200, securityView(person));
+      if (rest === '' && method === 'PATCH') {
+        if (body['first'] !== undefined) {
+          if (!usableWays(person, 'pwd').includes(String(body['first']))) return oauth(400, 'method_not_allowed');
+          firstWay.set(person.id, String(body['first']));
+        }
+        if (body['on'] !== undefined) {
+          if (body['on'] === true && usableWays(person, 'pwd').length === 0) return oauth(400, 'set_up_first', { error_description: 'Set up an authenticator app or a phone first.', methods: mfaMethods.filter((each) => each !== 'email') });
+          person.mfaSelf = body['on'] === true;
+        }
+        return json(200, securityView(person));
+      }
+      if (rest === '/totp' && method === 'POST') {
+        if (!mfaMethods.includes('totp')) return oauth(400, 'method_not_allowed');
+        pendingSecurity.set(person.id, { ...pending, totp: true });
+        authenticator.set(person.id, newCode());
+        return json(200, { secret: 'JBSW Y3DP EHPK 3PXP', uri: `otpauth://totp/Fake:${encodeURIComponent(person.email)}?secret=JBSWY3DPEHPK3PXP&issuer=Fake`, expires_in: 600 });
+      }
+      if (rest === '/totp/confirm' && method === 'POST') {
+        if (pending.totp !== true) return oauth(400, 'code_expired');
+        if (body['code'] !== authenticator.get(person.id)) return oauth(400, 'wrong_code', { error_description: 'The code is not right.' });
+        person.totp = true;
+        firstWay.set(person.id, 'totp');
+        pendingSecurity.delete(person.id);
+        const recovery = giveRecovery(person);
+        return json(200, { ...securityView(person), ...(recovery === null ? {} : { recovery_codes: recovery }) });
+      }
+      if (rest === '/sms' && method === 'POST') {
+        if (!mfaMethods.includes('sms')) return oauth(400, 'method_not_allowed');
+        const phone = String(body['phone'] ?? '').replace(/[\s\-().]/g, '');
+        if (!/^\+[1-9]\d{6,14}$/.test(phone)) return oauth(400, 'invalid_phone', { error_description: 'Enter your phone number with its country code, such as +46 70 123 45 67.' });
+        const code = newCode();
+        sentTexts.push({ to: phone, code });
+        pendingSecurity.set(person.id, { ...pending, phone, code });
+        return json(200, { phone: `${phone.slice(0, 3)} •••• ${phone.slice(-2)}`, sent: true, expires_in: 600 });
+      }
+      if (rest === '/sms/confirm' && method === 'POST') {
+        if (pending.phone === undefined) return oauth(400, 'code_expired');
+        if (body['code'] !== pending.code) return oauth(400, 'wrong_code', { error_description: 'The code is not right.', tries_left: 4 });
+        person.phone = pending.phone;
+        firstWay.set(person.id, 'sms');
+        pendingSecurity.delete(person.id);
+        const recovery = giveRecovery(person);
+        return json(200, { ...securityView(person), ...(recovery === null ? {} : { recovery_codes: recovery }) });
+      }
+      if (rest === '/recovery-codes' && method === 'POST') {
+        if (person.totp !== true && typeof person.phone !== 'string') return oauth(400, 'set_up_first');
+        recoveryCodes.delete(person.id);
+        return json(200, { recovery_codes: giveRecovery(person) });
+      }
+      if (rest === '/devices' && method === 'DELETE') {
+        devices.delete(person.id);
+        return new Response(null, { status: 204 });
+      }
+      if ((rest === '/totp' || rest === '/sms') && method === 'DELETE') {
+        if (rest === '/totp' && person.totp === true) person.totp = false;
+        else if (rest === '/sms' && typeof person.phone === 'string') person.phone = null;
+        else return problem(404, 'not-found', '');
+        if (firstWay.get(person.id) === rest.slice(1)) firstWay.delete(person.id);
+        return json(200, securityView(person));
+      }
+    }
     const forced = forcedAnswers.get(path);
     if (forced !== undefined) return json(forced.status, forced.body);
     const workspaceRequired = () => (session.workspace === null ? problem(403, 'workspace-required', 'Choose a workspace first.') : null);
@@ -972,7 +1414,25 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
     if (path === '/v2/identity-access/passkeys' && method === 'GET') return json(200, [...passkeys.values()].filter((each) => each.user === person.id).reverse().map(passkeyView));
     if (path === '/v2/identity-access/passkeys/options' && method === 'POST') {
       if (!methods.includes('passkeys')) return oauth(403, 'method_disabled');
+      if (body['automatic'] === true && !offerFor(person.id).automatic) return oauth(409, 'no_automatic_passkey');
       return passkeyOptions('register', { user: person.id });
+    }
+    if (path === '/v2/identity-access/passkeys/offer' && method === 'GET') return json(200, offerFor(person.id));
+    if (path === '/v2/identity-access/password' && method === 'GET') {
+      const has = [...passkeys.values()].some((each) => each.user === person.id);
+      return json(200, person.password === null ? { set: false, removable: false } : has ? { set: true, removable: true } : { set: true, removable: false, why: 'no_passkey' });
+    }
+    if (path === '/v2/identity-access/password' && method === 'DELETE') {
+      if (person.password === null) return oauth(409, 'no_password');
+      if (![...passkeys.values()].some((each) => each.user === person.id)) return oauth(409, 'no_passkey', { error_description: 'Add a passkey first.' });
+      person.password = null;
+      for (const other of sessions.values()) if (other.user === person.id && other.id !== session.id) endSession(other.id);
+      return json(200, { done: true });
+    }
+    if (path === '/v2/identity-access/passkeys/offer' && method === 'POST') {
+      if (body['action'] !== 'later' && body['action'] !== 'never') return oauth(400, 'invalid_request');
+      offerAnswers.set(person.id, body['action'] === 'never' ? { until: 0, never: true } : { until: now() + 30 * 24 * 3600 * 1000, never: offerAnswers.get(person.id)?.never === true });
+      return json(200, { done: true });
     }
     if (path === '/v2/identity-access/passkeys' && method === 'POST') {
       const record = spentChallenge(body['response'], 'register');
@@ -980,7 +1440,23 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
       const kept = keepPasskey(body['response'], person.id, body['name']);
       return kept instanceof Response ? kept : json(201, passkeyView(passkeys.get(kept.id) as { id: string; name: string; createdAt: string; lastUsedAt: string | null }));
     }
+    if (path === '/v2/identity-access/social/link' && method === 'POST') {
+      const waiting = waitingLinks.get(String(body['link']));
+      const presented = typeof body['code_verifier'] === 'string' ? await s256(body['code_verifier']) : null;
+      if (waiting === undefined || waiting.used || waiting.person !== person.id || presented !== waiting.challenge) return oauth(400, 'invalid_link', { error_description: 'This link to connect your account has expired or was already used.' });
+      waiting.used = true;
+      linked.set(person.id, [...(linked.get(person.id) ?? []), waiting.provider]);
+      const names: Record<string, string> = { google: 'Google', linkedin: 'LinkedIn', facebook: 'Facebook', github: 'GitHub', azure: 'Microsoft' };
+      return json(200, { linked: waiting.provider, name: names[waiting.provider] ?? waiting.provider });
+    }
     const passkeyMatch = path.match(/^\/v2\/identity-access\/passkeys\/([^/]+)$/);
+    if (passkeyMatch !== null && method === 'PATCH') {
+      const found = passkeys.get(decodeURIComponent(passkeyMatch[1] as string));
+      if (found?.user !== person.id) return problem(404, 'not-found', '');
+      if (typeof body['name'] !== 'string' || body['name'].trim() === '' || body['name'].length > 64) return problem(400, 'invalid', 'name is 1 to 64 characters.');
+      found.name = body['name'].trim();
+      return json(200, passkeyView(found));
+    }
     if (passkeyMatch !== null && method === 'DELETE') {
       const found = passkeys.get(decodeURIComponent(passkeyMatch[1] as string));
       if (found?.user !== person.id) return problem(404, 'not-found', '');
@@ -1192,6 +1668,8 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
     language?: string | null;
     managedBy?: string | null;
     customFields?: FakePerson['customFields'];
+    totp?: boolean;
+    mfaSelf?: boolean;
     workspaces?: { id: string; name: string; role?: string; mfa?: boolean }[];
   }): FakePerson {
     const made: FakePerson = {
@@ -1205,6 +1683,8 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
       ...(person.language === undefined ? {} : { language: person.language }),
       ...(person.managedBy === undefined ? {} : { managedBy: person.managedBy }),
       ...(person.customFields === undefined ? {} : { customFields: person.customFields.map((each) => ({ ...each })) }),
+      ...(person.totp === true ? { totp: true } : {}),
+      ...(person.mfaSelf === true ? { mfaSelf: true } : {}),
     };
     people.set(made.id, made);
     return made;
@@ -1260,6 +1740,11 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
      * The person at a social provider: answers the provider's address from `social.start` as the provider would after
      * they signed in there, with the fragment the app's page gets back (`#bridge=social&state=…&code=…`).
      */
+    /** The providers linked to a person by a waiting link, in order. */
+    linkedProviders(email: string): readonly string[] {
+      const person = [...people.values()].find((each) => each.email === email.toLowerCase());
+      return person === undefined ? [] : (linked.get(person.id) ?? []);
+    },
     socialReturn(url: string, person: { email: string; verified?: boolean; unconfirmed?: boolean }): string {
       const state = String(new URL(url).searchParams.get('state'));
       const found = socialStates.get(state);
@@ -1291,6 +1776,21 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
       found.email = to.toLowerCase();
       emailChange.pending.delete(found.id);
       emailChange.notices.push({ to: from, kind: 'admin-changed', newEmail: found.email }, { to: found.email, kind: 'admin-changed', newEmail: found.email });
+    },
+    /** The last code emailed to an address (`sign-in`, `sign-up`, `reset`, `second-step`; any when left out), or null. */
+    lastCode: (to: string, purpose?: string): string | null => [...sentCodes].reverse().find((each) => each.to === to.toLowerCase() && (purpose === undefined || each.purpose === purpose))?.code ?? null,
+    /** The code a person's authenticator app shows now (with `mfa`), once one is set up or being set up; null before. */
+    authenticatorCode(email: string): string | null {
+      const person = [...people.values()].find((each) => each.email === email.toLowerCase());
+      if (person === undefined) return null;
+      if (person.totp === true && !authenticator.has(person.id)) authenticator.set(person.id, newCode());
+      return authenticator.get(person.id) ?? null;
+    },
+    /** A person's recovery codes that still work (with `mfa`). */
+    recoveryCodes: (email: string): readonly string[] => recoveryCodes.get([...people.values()].find((each) => each.email === email.toLowerCase())?.id ?? '') ?? [],
+    /** From now on a person's password is refused as expired: 403 `password_change_required` (`expired`), with a link sent. */
+    expirePassword(email: string): void {
+      expiredPasswords.add(email.toLowerCase());
     },
     /** The person, by email. */
     person: (email: string) => [...people.values()].find((each) => each.email === email.toLowerCase()),
@@ -1445,6 +1945,14 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
     quotaReads,
     /** Ends a session as Bridge would: its refresh tokens stop working at once. */
     endSession,
+    /** Marks every passkey made so far as made for another domain than the app's own: the list says `usable: false`. */
+    retirePasskeys(): void {
+      for (const passkey of passkeys.values()) passkey.usable = false;
+    },
+    /** From now on a person's password is refused as breaking the app's rules: 403 `password_change_required`, with a link sent. */
+    requirePasswordChange(email: string, failed: readonly string[] = ['minLength']): void {
+      mustChange.set(email.toLowerCase(), failed);
+    },
     sessions: () => [...sessions.values()],
     /** Turns the Live connection endpoint off, as an issuer that does not offer it yet. */
     withoutLiveConnection(): void {
@@ -1494,8 +2002,12 @@ export type FakeIssuer = ReturnType<typeof createFakeIssuer>;
  * ceremony fail as a closed dialog does. It signs nothing: use it with the
  * fake issuer, never against Bridge.
  */
-export function fakeWebAuthn(options: { supported?: boolean; autofill?: boolean } = {}) {
+export function fakeWebAuthn(options: { supported?: boolean; autofill?: boolean; automatic?: boolean } = {}) {
+  /** How each passkey was made: `true` for one the browser made on its own (conditional create). */
+  const automaticallyMade: boolean[] = [];
   const made: string[] = [];
+  /** What the page told the browser through the Signal API, in order. */
+  const signals: { kind: 'unknown' | 'accepted' | 'details'; rpId: string; credentialId?: string; userId?: string; ids?: readonly string[]; name?: string; displayName?: string }[] = [];
   let picked: string | null = null;
   let cancel = false;
   const client = (type: string, challenge: unknown) => base64url(JSON.stringify({ type, challenge, origin: 'http://localhost' }));
@@ -1506,12 +2018,21 @@ export function fakeWebAuthn(options: { supported?: boolean; autofill?: boolean 
   };
   return {
     made,
+    signals,
+    signal: {
+      unknownCredential: (rpId: string, credentialId: string) => Promise.resolve(void signals.push({ kind: 'unknown', rpId, credentialId })),
+      allAcceptedCredentials: (rpId: string, userId: string, ids: readonly string[]) => Promise.resolve(void signals.push({ kind: 'accepted', rpId, userId, ids: [...ids] })),
+      currentUserDetails: (rpId: string, userId: string, name: string, displayName: string) => Promise.resolve(void signals.push({ kind: 'details', rpId, userId, name, displayName })),
+    },
     supported: () => options.supported ?? true,
     autofillSupported: () => Promise.resolve(options.autofill ?? true),
-    create(given: Record<string, unknown>): Promise<Record<string, unknown>> {
+    automaticSupported: () => Promise.resolve(options.automatic ?? false),
+    automaticallyMade,
+    create(given: Record<string, unknown>, automatic = false): Promise<Record<string, unknown>> {
       refuseIfCancelled();
       const id = secret();
       made.push(id);
+      automaticallyMade.push(automatic);
       return Promise.resolve({ id, rawId: id, type: 'public-key', response: { clientDataJSON: client('webauthn.create', given['challenge']), attestationObject: 'fake' }, clientExtensionResults: {} });
     },
     get(given: Record<string, unknown>): Promise<Record<string, unknown>> {

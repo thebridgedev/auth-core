@@ -113,7 +113,7 @@ describe('leaked passwords (TBP-85)', () => {
     await client.password.forgot('alice@acme.test');
     const reset = fake.lastLink('alice@acme.test', 'reset-password')!;
     await expect(client.password.set(reset, LEAKED)).rejects.toMatchObject({ kind: 'password-leaked', leakedPasswords: 'warn' });
-    await expect(client.password.set(reset, LEAKED, { acceptLeaked: true })).resolves.toBeUndefined();
+    await expect(client.password.set(reset, LEAKED, { acceptLeaked: true })).resolves.toEqual({ afterReset: null });
   });
 
   it('on Refuse, confirming does not help', async () => {

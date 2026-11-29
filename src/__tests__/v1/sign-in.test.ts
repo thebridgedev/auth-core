@@ -111,6 +111,16 @@ describe('sign-up, finished from the email link on the same device', () => {
     expect(sent.find((body) => body['email'] === 'hal@acme.test')).not.toHaveProperty('attribution');
   });
 
+  it('names the connect request a sign-up is beside as connect_request, never as the request it signs in on (TBP-833)', async () => {
+    const { fake } = issuerWithPeople();
+    await clientOn(fake, { storage: memoryStorage() }).signUp.start({ email: 'lea@acme.test', password: PASSWORD, connectRequest: 'req_0123456789abcdefghij' });
+    await clientOn(fake, { storage: memoryStorage() }).signUp.start({ email: 'max@acme.test', password: PASSWORD, connectRequest: '' });
+    const sent = fake.requests.filter((each) => each.path.endsWith('/sign-up')).map((each) => each.body as Record<string, unknown>);
+    expect(sent.find((body) => body['email'] === 'lea@acme.test')).toMatchObject({ connect_request: 'req_0123456789abcdefghij' });
+    expect(sent.find((body) => body['email'] === 'lea@acme.test')).not.toHaveProperty('request');
+    expect(sent.find((body) => body['email'] === 'max@acme.test')).not.toHaveProperty('connect_request');
+  });
+
   it('finishes a sign-up with the password the person chooses at the link, when it was started with none', async () => {
     const { fake } = issuerWithPeople();
     const storage = memoryStorage();

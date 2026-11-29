@@ -18,6 +18,7 @@ import { browserCeremonies, type WebAuthnCeremonies } from './passkeys.js';
 import { createRecheck } from './recheck.js';
 import { createEmailChange } from './email-change.js';
 import { createHosted } from './hosted.js';
+import { createSecurity } from './security.js';
 import { createSignIn } from './sign-in.js';
 
 export interface BridgeOptions {
@@ -171,6 +172,7 @@ export function createBridge(options: BridgeOptions) {
   const flows = createSignIn({ issuer, endpoints, fetch: fetchFn, signUpStorage: options.signUpStorage ?? storage, session, ceremonies: options.webauthn ?? browserCeremonies(), ...(options.linkAddress === undefined ? {} : { linkAddress: options.linkAddress }) });
   const recheck = createRecheck({ issuer, endpoints, fetch: fetchFn, signUpStorage: options.signUpStorage ?? storage, session, ceremonies: options.webauthn ?? browserCeremonies(), ...(options.linkAddress === undefined ? {} : { linkAddress: options.linkAddress }) });
   const emailChange = createEmailChange({ endpoints, fetch: fetchFn, session, ...(options.linkAddress === undefined ? {} : { linkAddress: options.linkAddress }) });
+  const security = createSecurity({ issuer, endpoints, fetch: fetchFn, session, signUpStorage: options.signUpStorage ?? storage });
   const hosted = createHosted({ issuer, endpoints, fetch: fetchFn, storage: options.signUpStorage ?? storage, session });
   const accounts = createAccounts({ endpoints, fetch: watchedFetch, session, renewed: () => void gate.refresh() });
   const billingReturn = options.billingReturn;
@@ -313,7 +315,13 @@ export function createBridge(options: BridgeOptions) {
         signIn: flows.signIn,
         signUp: flows.signUp,
         magicLink: flows.magicLink,
+        /** Codes by email, on an app set to codes: `emailCode.request(email)`, then the step's `verify(code)`. */
+        emailCode: flows.emailCode,
+        /** Two-step verification, for the signed-in person's Security settings. */
+        security,
         social: flows.social,
+        /** Company login: "Sign in with SSO" by work email, and the company's answer finished here. */
+        companyLogin: flows.companyLogin,
         passkeys: flows.passkeys,
         password: flows.password,
         invites: flows.invites,
@@ -326,7 +334,15 @@ export function createBridge(options: BridgeOptions) {
         /** Changing the sign-in address: confirmed in the current inbox, then the new one (see `EmailChange`). */
         emailChange,
         workspaces: accounts.workspaces,
-        me: accounts.me,
+        me: {
+          ...accounts.me,
+          /** Deletes the person's own account, then signs out here and in every tab: the session ended at Bridge already. */
+          delete: async () => {
+            const answer = await accounts.me.delete();
+            await session.signOut();
+            return answer;
+          },
+        },
         team: accounts.team,
         sessions: accounts.sessions,
         billing,

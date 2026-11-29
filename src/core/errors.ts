@@ -106,6 +106,10 @@ export interface BridgeErrorInit {
   readonly quota?: LimitReached | null;
   readonly leakedPasswords?: 'warn' | 'refuse' | null;
   readonly provider?: string | null;
+  readonly signInUrl?: string | null;
+  readonly failed?: readonly string[] | null;
+  readonly reason?: string | null;
+  readonly triesLeft?: number | null;
   readonly cause?: unknown;
 }
 
@@ -135,6 +139,22 @@ export class BridgeError extends Error {
   readonly leakedPasswords: 'warn' | 'refuse' | null;
   /** For `managed-by-provider`: who manages the address (`google`, `microsoft`, `apple`, a company's provider…). */
   readonly provider: string | null;
+  /**
+   * For `passkey_on_app_page`: the app's own sign-in page, where the passkey belongs (an http or https address). Bridge's
+   * pages hand a passkey sign-in over to it.
+   */
+  readonly signInUrl: string | null;
+  /** For `password_change_required`: which of the app's password rules the person's password breaks. Never the password. */
+  readonly failed: readonly string[] | null;
+  /**
+   * For `microsoft_account_not_allowed`: `personal`, `work` or `directory` (who can sign in turned the account away). For
+   * `provider_error`: what Microsoft's error means, when Bridge knows it (`secret_expired`, `wrong_return_address`,
+   * `wrong_account_types`, `app_not_in_directory`, `admin_approval_needed`). For `password_change_required`: `expired`
+   * when the password is older than the app allows, absent when the app's rules changed.
+   */
+  readonly reason: string | null;
+  /** For `wrong_code` (an email code or a second step's code): how many tries the code has left; 0 means ask for a new one. */
+  readonly triesLeft: number | null;
 
   constructor(kind: BridgeErrorKind, message: string, init: BridgeErrorInit = {}) {
     super(message, init.cause === undefined ? undefined : { cause: init.cause });
@@ -148,6 +168,10 @@ export class BridgeError extends Error {
     this.quota = init.quota ?? null;
     this.leakedPasswords = init.leakedPasswords ?? null;
     this.provider = init.provider ?? null;
+    this.signInUrl = init.signInUrl ?? null;
+    this.failed = init.failed ?? null;
+    this.reason = init.reason ?? null;
+    this.triesLeft = init.triesLeft ?? null;
   }
 }
 
@@ -189,6 +213,60 @@ const isLockName = (value: unknown): boolean => typeof value === 'string' && LOC
 export function isBillingLocked(error: unknown): boolean {
   if (!isBridgeError(error) || error.status !== 402) return false;
   return isLockName(error.code) || isLockName(error.problem?.type);
+}
+
+/** Whether a passkey was refused because it did no fingerprint, face or PIN check (`passkey_needs_verification`). */
+export function needsUserVerification(error: unknown): boolean {
+  return isBridgeError(error) && error.code === 'passkey_needs_verification';
+}
+
+/**
+ * A social sign-in's refusal the page can name: who can sign in turned the Microsoft account away
+ * (`microsoft_account_not_allowed`, with `personal`, `work` or `directory`), or the provider refused for a known cause
+ * (`provider_error`, with its reason). Null for any other error, and for a provider error with no known cause.
+ */
+export function socialRefusal(error: unknown): { readonly code: 'microsoft_account_not_allowed' | 'provider_error'; readonly reason: string } | null {
+  if (!isBridgeError(error) || error.reason === null) return null;
+  return error.code === 'microsoft_account_not_allowed' || error.code === 'provider_error' ? { code: error.code, reason: error.reason } : null;
+}
+
+/**
+ * Where a passkey sign-in on Bridge's own pages is to continue: the app's sign-in page, when Bridge refused it with
+ * `passkey_on_app_page` (a passkey belongs to the app's own domain); null for any other error. Send the browser there.
+ */
+export function passkeyHandOver(error: unknown): string | null {
+  return isBridgeError(error) && error.code === 'passkey_on_app_page' ? error.signInUrl : null;
+}
+
+/**
+ * Whether Bridge refused a sign-in with the right password because the app's password rules changed and it no longer
+ * meets them (`password_change_required`). Bridge has already emailed a link to choose a new one; `error.failed` names
+ * the rules the password breaks.
+ */
+export function isPasswordChangeRequired(error: unknown): boolean {
+  return isBridgeError(error) && error.code === 'password_change_required';
+}
+
+/**
+ * Whether Bridge refused a sign-in with the right password because it has expired: the app makes passwords
+ * expire, and this one is older than it allows. Bridge has already emailed a link to choose a new one. Also
+ * `isPasswordChangeRequired`.
+ */
+export function isPasswordExpired(error: unknown): boolean {
+  return isPasswordChangeRequired(error) && (error as BridgeError).reason === 'expired';
+}
+
+/**
+ * The refusals of a typed code (an email code, or a second step's code), by name: `wrong` with the tries left, `expired`
+ * (too old, or tried too many times: ask for a new one), `too-soon` (a new code was asked for within its wait, with the
+ * seconds left), or null for any other error.
+ */
+export function codeRefusal(error: unknown): { readonly reason: 'wrong'; readonly triesLeft: number | null } | { readonly reason: 'expired' } | { readonly reason: 'too-soon'; readonly retryAfterSeconds: number | null } | null {
+  if (!isBridgeError(error)) return null;
+  if (error.code === 'wrong_code') return error.triesLeft === 0 ? { reason: 'expired' } : { reason: 'wrong', triesLeft: error.triesLeft };
+  if (error.code === 'code_expired') return { reason: 'expired' };
+  if (error.code === 'too_soon') return { reason: 'too-soon', retryAfterSeconds: error.retryAfterSeconds };
+  return null;
 }
 
 /** Why a checkout could not start because of how the app is set up (no return address, or one that is not registered), or null. */
@@ -240,6 +318,16 @@ const CODE_KINDS: Readonly<Record<string, BridgeErrorKind>> = {
   // Passkeys: one that could not be verified, one Bridge does not know, a ceremony that took too long or was used.
   passkey_refused: 'wrong-credentials',
   unknown_passkey: 'wrong-credentials',
+  // A passkey or security key that did no fingerprint, face or PIN check: the person can fix it, so it is told apart.
+  passkey_needs_verification: 'invalid',
+  // Typed codes: a wrong one, one too old or tried too often, a new one asked for too soon.
+  wrong_code: 'invalid',
+  code_expired: 'invalid',
+  wrong_recovery_code: 'invalid',
+  too_soon: 'rate-limited',
+  // Social sign-in: who can sign in with Microsoft turned the account away; the provider refused, with a known cause or not.
+  microsoft_account_not_allowed: 'forbidden',
+  provider_error: 'unavailable',
   invalid_challenge: 'flow-expired',
   origin_not_allowed: 'origin-not-allowed',
   // An invite's link that no longer works: revoked, used, or out of date (also what a link that names no invite gets).
@@ -250,7 +338,6 @@ const CODE_KINDS: Readonly<Record<string, BridgeErrorKind>> = {
   permanent_email_required: 'permanent-email-required',
   bot_check_failed: 'bot-check-failed',
   password_leaked: 'password-leaked',
-  password_change_required: 'password-change-required',
   // Changing the sign-in address: one a provider manages (Google, a company's sign-in) cannot be changed here.
   managed_by_provider: 'managed-by-provider',
 };
@@ -259,6 +346,9 @@ const CODE_KINDS: Readonly<Record<string, BridgeErrorKind>> = {
 const REASON_KINDS: Readonly<Record<string, BridgeErrorKind>> = {
   user_suspended: 'suspended',
   domain_blocked: 'domain-blocked',
+  // A password from a public leak must change before signing in (no link was emailed). A password that broke the
+  // app's rules or expired keeps the code's own kind: a link to choose a new one was emailed.
+  leaked_password: 'password-change-required',
 };
 
 /** Problem `type`s whose kind is not the status's. */
@@ -301,6 +391,17 @@ export function parseRetryAfter(value: string | null | undefined, now = Date.now
   return Number.isNaN(at) ? null : Math.max(0, Math.ceil((at - now) / 1000));
 }
 
+/** An address a browser may be sent to: http or https, with no credentials in it. */
+function webAddress(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value);
+    return (url.protocol === 'https:' || url.protocol === 'http:') && url.username === '' && url.password === '' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
@@ -311,7 +412,8 @@ function text(value: unknown): string | undefined {
  */
 export function errorFromAnswer(status: number, body: unknown, headers?: { get(name: string): string | null }): BridgeError {
   const record = body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
-  const retryAfterSeconds = parseRetryAfter(headers?.get('retry-after'));
+  // A browser reads `Retry-After` only when Bridge exposes it to the page: the body's `retry_after` says the same.
+  const retryAfterSeconds = parseRetryAfter(headers?.get('retry-after')) ?? (typeof record['retry_after'] === 'number' && record['retry_after'] >= 0 ? Math.ceil(record['retry_after']) : null);
   const challenge = headers?.get('www-authenticate') ?? '';
 
   // OAuth's shape: sign-in and the token endpoint.
@@ -328,7 +430,23 @@ export function errorFromAnswer(status: number, body: unknown, headers?: { get(n
     const message = text(record['error_description']) ?? (reason !== undefined ? `Refused: ${reason}.` : `Bridge refused the request (${oauth}).`);
     const mode = record['mode'];
     const leakedPasswords = oauth === 'password_leaked' && (mode === 'warn' || mode === 'refuse') ? mode : null;
-    return new BridgeError(kind, message, { status, code: reason ?? oauth, retryAfterSeconds, leakedPasswords, provider: text(record['provider']) ?? null });
+    const handOverTo = oauth === 'passkey_on_app_page' ? webAddress(record['sign_in_url']) : null;
+    const failed = Array.isArray(record['failed']) ? record['failed'].filter((each): each is string => typeof each === 'string') : null;
+    // These keep their own code, and carry the reason beside it.
+    // A password that must change keeps its code too: its reason (`expired`) only says why. One from a public leak
+    // (`leaked_password`, login security) is named by its reason, as before: no link was emailed for it.
+    const ownCode = oauth === 'microsoft_account_not_allowed' || oauth === 'provider_error' || (oauth === 'password_change_required' && reason !== 'leaked_password');
+    return new BridgeError(kind, message, {
+      status,
+      code: ownCode ? oauth : (reason ?? oauth),
+      ...(ownCode && reason !== undefined ? { reason } : {}),
+      retryAfterSeconds,
+      leakedPasswords,
+      provider: text(record['provider']) ?? null,
+      ...(handOverTo === null ? {} : { signInUrl: handOverTo }),
+      ...((oauth === 'password_change_required' || oauth === 'password_rules') && failed !== null ? { failed } : {}),
+      ...(typeof record['tries_left'] === 'number' ? { triesLeft: Math.max(0, Math.floor(record['tries_left'])) } : {}),
+    });
   }
 
   // Problem details: every API route.

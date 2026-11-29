@@ -32,14 +32,24 @@ export type EndpointName =
   | 'sign_in_requests'
   | 'magic_link'
   | 'magic_link_verify'
+  | 'email_code'
+  | 'email_code_verify'
+  | 'sign_up_code'
+  | 'password_forgot_verify'
+  | 'security'
+  | 'password_change'
   | 'passkey_sign_in_options'
   | 'passkey_sign_in'
   | 'passkey_setup_link'
   | 'passkey_setup_options'
   | 'passkey_setup'
   | 'passkeys'
+  | 'account_password'
   | 'social_start'
   | 'social_finish'
+  | 'social_link'
+  | 'company_login_start'
+  | 'company_login_finish'
   | 'second_step'
   | 'recheck'
   | 'me_login'
@@ -74,14 +84,24 @@ export const CONTRACT_PATHS: Readonly<Record<EndpointName, string>> = {
   sign_in_requests: '/v2/identity-access/apps/{appId}/sign-in-requests',
   magic_link: '/v2/identity-access/apps/{appId}/magic-link',
   magic_link_verify: '/v2/identity-access/apps/{appId}/magic-link/verify',
+  email_code: '/v2/identity-access/apps/{appId}/email-code',
+  email_code_verify: '/v2/identity-access/apps/{appId}/email-code/verify',
+  sign_up_code: '/v2/identity-access/apps/{appId}/sign-up/code',
+  password_forgot_verify: '/v2/identity-access/apps/{appId}/password/forgot/verify',
+  security: '/v2/identity-access/second-step',
+  password_change: '/v2/identity-access/password/change',
   passkey_sign_in_options: '/v2/identity-access/apps/{appId}/passkeys/sign-in/options',
   passkey_sign_in: '/v2/identity-access/apps/{appId}/passkeys/sign-in',
   passkey_setup_link: '/v2/identity-access/apps/{appId}/passkeys/setup-link',
   passkey_setup_options: '/v2/identity-access/apps/{appId}/passkeys/setup/options',
   passkey_setup: '/v2/identity-access/apps/{appId}/passkeys/setup',
   passkeys: '/v2/identity-access/passkeys',
+  account_password: '/v2/identity-access/password',
   social_start: '/v2/identity-access/apps/{appId}/social/start',
   social_finish: '/v2/identity-access/apps/{appId}/social/finish',
+  social_link: '/v2/identity-access/social/link',
+  company_login_start: '/v2/identity-access/apps/{appId}/company-login/start',
+  company_login_finish: '/v2/identity-access/apps/{appId}/company-login/finish',
   second_step: '/v2/identity-access/apps/{appId}/second-step',
   recheck: '/v2/identity-access/recheck',
   me_login: '/v2/identity-access/me/login',
@@ -137,11 +157,29 @@ export const ROUTES = {
   // Social sign-in: the provider's address to go to, then the provider's answer finished on this page.
   socialStart: route('POST', 'social_start'),
   socialFinish: route('POST', 'social_finish'),
+  // Link required: signed in the way they already do, the person links the provider they tried first.
+  socialLink: route('POST', 'social_link'),
+  // Company login: "Sign in with SSO" by work email, then the company's answer finished on this page.
+  companyLoginStart: route('POST', 'company_login_start'),
+  companyLoginFinish: route('POST', 'company_login_finish'),
   // The text-message second step: the code, a phone number to set up, a new code, or the backup code's reset.
   secondStep: route('POST', 'second_step'),
   secondStepSetup: route('POST', 'second_step', '/setup'),
   secondStepResend: route('POST', 'second_step', '/resend'),
   secondStepReset: route('POST', 'second_step', '/reset'),
+  // Email codes: a sign-in's code, a sign-up's code and forgot password's code, each with a new one after 60 s.
+  emailCode: route('POST', 'email_code'),
+  emailCodeVerify: route('POST', 'email_code_verify'),
+  emailCodeResend: route('POST', 'email_code', '/resend'),
+  signUpCode: route('POST', 'sign_up_code'),
+  // Passkey first at sign-up: once the code was right, the new account's passkey, made on this device.
+  signUpPasskeyOptions: route('POST', 'sign_up_code', '/passkey/options'),
+  signUpPasskey: route('POST', 'sign_up_code', '/passkey'),
+  signUpResend: route('POST', 'sign_up', '/resend'),
+  passwordForgotVerify: route('POST', 'password_forgot_verify'),
+  passwordForgotResend: route('POST', 'password_forgot', '/resend'),
+  // The second step's other ways: "Use another way".
+  secondStepMethod: route('POST', 'second_step', '/method'),
 
   // Identity and Access: the signed-in person accepts an invite.
   inviteAccept: route('POST', 'invites', '/accept'),
@@ -149,9 +187,9 @@ export const ROUTES = {
   // Identity and Access: the signed-in person.
   signOut: route('POST', 'sign_out'),
   // Confirming it is you: a password or a passkey's answer, a passkey's options, or a link to the person's address.
-  recheck: route('POST', 'recheck', '', 'confirming it is you'),
-  recheckPasskeyOptions: route('POST', 'recheck', '/passkey-options', 'confirming it is you'),
-  recheckEmail: route('POST', 'recheck', '/email', 'confirming it is you'),
+  recheck: route('POST', 'recheck'),
+  recheckPasskeyOptions: route('POST', 'recheck', '/passkey-options'),
+  recheckEmail: route('POST', 'recheck', '/email'),
   sessions: route('GET', 'sessions'),
   sessionEnd: route('DELETE', 'sessions', '/{sessionId}'),
   passkeys: route('GET', 'passkeys'),
@@ -165,10 +203,31 @@ export const ROUTES = {
   emailChangeCancel: route('DELETE', 'email_change', '', 'changing the email address'),
   emailChangeConfirm: route('POST', 'email_change_confirm', '', 'changing the email address'),
   emailChangeRevert: route('POST', 'email_change_revert', '', 'changing the email address'),
+  passkeyRename: route('PATCH', 'passkeys', '/{passkeyId}'),
+  // Two-step verification, for the Security settings: what is set up, an authenticator app, a phone,
+  // which is used first, on for oneself, removing one, new recovery codes, forgetting remembered devices.
+  security: route('GET', 'security'),
+  securityChange: route('PATCH', 'security'),
+  securityTotp: route('POST', 'security', '/totp'),
+  securityTotpConfirm: route('POST', 'security', '/totp/confirm'),
+  securitySms: route('POST', 'security', '/sms'),
+  securitySmsConfirm: route('POST', 'security', '/sms/confirm'),
+  securityRemove: route('DELETE', 'security', '/{method}'),
+  securityRecoveryCodes: route('POST', 'security', '/recovery-codes'),
+  securityForgetDevices: route('DELETE', 'security', '/devices'),
+  // Changing the password while signed in.
+  passwordChange: route('POST', 'password_change'),
+  // The passkey offer: whether to offer one now, and the person's answer (Not now, Don't ask again).
+  passkeyOffer: route('GET', 'passkeys', '/offer'),
+  passkeyOfferAnswer: route('POST', 'passkeys', '/offer'),
+  // The signed-in person's own password: whether it may go, and removing it.
+  accountPassword: route('GET', 'account_password'),
+  accountPasswordRemove: route('DELETE', 'account_password'),
 
   // Accounts.
   me: route('GET', 'accounts', '/me'),
   meUpdate: route('PATCH', 'accounts', '/me'),
+  meDelete: route('DELETE', 'accounts', '/me'),
   workspaces: route('GET', 'accounts', '/workspaces'),
   workspaceCreate: route('POST', 'accounts', '/workspaces'),
   workspace: route('GET', 'accounts', '/workspace'),
@@ -210,7 +269,7 @@ export const ROUTES = {
   flagsVisitorEvaluate: route('POST', 'flags_visitor', '/ofrep/v1/evaluate/flags'),
   // From the app's server, with its key: keys the app asked for that Bridge gave no result for, so they show in the
   // dashboard as found in code.
-  flagsReport: route('POST', 'flags', '/discoveries', 'reporting flags found in code'),
+  flagsReport: route('POST', 'flags', '/discoveries'),
 
   // Live.
   liveChannels: route('GET', 'live', '/channels'),

@@ -170,6 +170,11 @@ export function createAccounts(deps: AccountsDeps) {
     me: {
       get: () => send<Me>(ROUTES.me),
       update: (fields: MeUpdate) => send<Omit<Me, 'workspaces'>>(ROUTES.meUpdate, { body: fields }),
+      /**
+       * Deletes the person's own account in this app, for good: every membership, session and connected tool, and the
+       * personal data Bridge keeps. Needs a recent sign-in: wrap it in `recheck.guard`. Refused for a workspace's last Owner.
+       */
+      delete: () => send<{ readonly deleted: boolean; readonly workspaces: number }>(ROUTES.meDelete),
     },
 
     workspaces: {
