@@ -3583,6 +3583,65 @@
       ]
     },
     {
+      "method": "POST",
+      "path": "/v2/identity-access/approval-requests",
+      "public": false,
+      "callers": [
+        "app_key"
+      ],
+      "fields": [
+        "action",
+        "binding_message",
+        "login_hint",
+        "requested_expiry",
+        "session"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/identity-access/approval-requests/poll",
+      "public": false,
+      "callers": [
+        "app_key"
+      ],
+      "fields": [
+        "auth_req_id"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/identity-access/approval-requests/redeem",
+      "public": false,
+      "callers": [
+        "app_key"
+      ],
+      "fields": [
+        "action",
+        "approval"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/identity-access/approvals",
+      "public": false,
+      "callers": [
+        "person"
+      ],
+      "fields": []
+    },
+    {
+      "method": "POST",
+      "path": "/v2/identity-access/approvals/{approvalId}",
+      "public": false,
+      "callers": [
+        "person"
+      ],
+      "fields": [
+        "approve",
+        "via"
+      ]
+    },
+    {
       "method": "GET",
       "path": "/v2/identity-access/apps/{appId}/.well-known/oauth-authorization-server",
       "public": true,
@@ -3595,6 +3654,18 @@
       "public": true,
       "callers": [],
       "fields": []
+    },
+    {
+      "method": "POST",
+      "path": "/v2/identity-access/apps/{appId}/approval-requests/sign-in",
+      "public": true,
+      "callers": [],
+      "fields": [
+        "code_challenge",
+        "code_challenge_method",
+        "state",
+        "token"
+      ]
     },
     {
       "method": "GET",

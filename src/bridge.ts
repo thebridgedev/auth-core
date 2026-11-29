@@ -333,6 +333,8 @@ export function createBridge(options: BridgeOptions) {
         me: accounts.me,
         team: accounts.team,
         sessions: accounts.sessions,
+        /** Agents asking the person to approve an action: the person's list, and their answer. */
+        approvals: accounts.approvals,
         billing,
         /** Signs out here, in every tab, and at Bridge. */
         signOut: () => session.signOut(),

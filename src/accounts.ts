@@ -63,6 +63,22 @@ export interface WorkspaceUpdate {
   readonly onboarded?: boolean;
 }
 
+/** An agent's request for the person's approval of one action, as the person sees it. */
+export interface Approval {
+  readonly id: string;
+  /** Who asks: an AI assistant connected to the app, the app's CLI, or the app itself. */
+  readonly agent: { readonly kind: 'assistant' | 'cli' | 'app'; readonly name: string };
+  /** The action's name, as the app names it: `invoices.send`. */
+  readonly action: string;
+  /** What the agent wants to do, in its words. */
+  readonly message: string;
+  readonly workspace: { readonly id: string; readonly name: string | null };
+  readonly status: 'pending' | 'approved' | 'denied' | 'expired' | 'used';
+  readonly requestedAt: string;
+  readonly expiresAt: string;
+  readonly answeredAt: string | null;
+}
+
 export interface Member {
   readonly id: string;
   readonly user: { readonly id: string; readonly email: string; readonly firstName: string | null; readonly lastName: string | null };
@@ -179,6 +195,17 @@ export function createAccounts(deps: AccountsDeps) {
         /** The app's roles. With `assignable`, only those the person may give. */
         list: (options: { readonly assignable?: boolean } = {}) => send<Role[]>(ROUTES.roles, { query: { assignable: options.assignable ? 'true' : undefined } }),
       },
+    },
+
+    approvals: {
+      /**
+       * The person's approval requests: agents asking to do an action, pending ones and the past 30 days', in
+       * every workspace, newest first. Only in the person's own session: an assistant's or the CLI's is refused.
+       */
+      list: () => send<{ approvals: Approval[]; pending: number }>(ROUTES.approvals),
+      /** The person's answer, once: approve or deny. Refused with `conflict` when it was answered already or expired. */
+      answer: (approvalId: string, approve: boolean, options: { readonly via?: 'app' | 'hosted' } = {}) =>
+        send<{ approval: Approval }>(ROUTES.approvalAnswer, { params: { approvalId }, body: { approve, ...(options.via === undefined ? {} : { via: options.via }) } }),
     },
 
     sessions: {
