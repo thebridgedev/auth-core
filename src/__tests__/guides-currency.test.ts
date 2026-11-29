@@ -166,3 +166,14 @@ describe('verify steps work without a browser (TBP-812)', () => {
     expect(text).toContain('If you do not, list them for the developer, numbered');
   });
 });
+
+// A cold assistant (TBP-292, 29 Nov) set up sign-in from the 1.0 guides in an app with no default sign-in return: every sign-up stopped
+// at its last step. The browser client's guide names the step, by CLI 1.0 and by MCP.
+describe('the setup guide gives the app a default sign-in return (TBP-292 cold run)', () => {
+  it('mcp/integration-prompt.md', () => {
+    const text = read('integration-prompt.md');
+    expect(text).toMatch(/bridge app address add \S+\/auth\/callback --use sign-in-return/);
+    expect(text).toMatch(/bridge app default-return \S+\/auth\/callback/);
+    expect(text).toContain('defaultCallbackUri');
+  });
+});
