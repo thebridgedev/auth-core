@@ -34,6 +34,36 @@ export interface MyWorkspace {
   readonly status: string;
 }
 
+/** One entry of the audit log, as Bridge gives it out: never a session, a client or a secret-named field. */
+export interface ActivityEvent {
+  readonly id: string;
+  /** The event's type, such as `accounts.member_updated`. */
+  readonly type: string;
+  /** When Bridge recorded it; the order of the log. */
+  readonly time: string;
+  /** When it happened, as the sender said. */
+  readonly occurredAt: string;
+  readonly workspaceId: string | null;
+  readonly userId: string | null;
+  /** Who did it: a person (`person`), a key of the app, or Bridge itself (`service`). */
+  readonly actor: { readonly kind: string; readonly id: string | null } | null;
+  readonly subject: unknown;
+  readonly data: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * Which part of the log Bridge gave: `workspace` (everything in the person's workspace, for those whose role lets them read
+ * its audit log, by default Owner and Admin), `own` (the person's own activity) or `app` (the app's key, every workspace).
+ */
+export type ActivityScope = 'workspace' | 'own' | 'app';
+
+export interface ActivityPage {
+  readonly events: readonly ActivityEvent[];
+  /** The cursor of the page after this one; null on the last page. */
+  readonly next: string | null;
+  readonly scope: ActivityScope;
+}
+
 export interface MeUpdate {
   readonly firstName?: string;
   readonly lastName?: string;
@@ -211,6 +241,16 @@ export function createAccounts(deps: AccountsDeps) {
       /** The person's answer, once: approve or deny. Refused with `conflict` when it was answered already or expired. */
       answer: (approvalId: string, approve: boolean, options: { readonly via?: 'app' | 'hosted' } = {}) =>
         send<{ approval: Approval }>(ROUTES.approvalAnswer, { params: { approvalId }, body: { approve, ...(options.via === undefined ? {} : { via: options.via }) } }),
+    },
+
+    activity: {
+      /**
+       * The audit log the person may read, newest first: their workspace's when their role lets them (by default Owner
+       * and Admin), else their own activity. `scope` says which; Bridge decides it on every call. `search` is the start
+       * of an event type, a whole email address, or a whole person or workspace id; `cursor` is the page before's `next`.
+       */
+      list: (options: { readonly limit?: number; readonly search?: string; readonly cursor?: string } = {}) =>
+        send<ActivityPage>(ROUTES.activity, { query: { limit: options.limit === undefined ? undefined : String(options.limit), search: options.search, cursor: options.cursor } }),
     },
 
     sessions: {

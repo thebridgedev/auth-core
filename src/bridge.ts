@@ -340,6 +340,8 @@ export function createBridge(options: BridgeOptions) {
           },
         },
         team: accounts.team,
+        /** What happened in the person's workspace (their own activity, unless their role reads the workspace's audit log). */
+        activity: accounts.activity,
         sessions: accounts.sessions,
         /** Agents asking the person to approve an action: the person's list, and their answer. */
         approvals: accounts.approvals,

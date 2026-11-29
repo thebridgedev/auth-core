@@ -190,6 +190,8 @@ export const ROUTES = {
   recheckEmail: route('POST', 'recheck', '/email'),
   sessions: route('GET', 'sessions'),
   sessionEnd: route('DELETE', 'sessions', '/{sessionId}'),
+  // Events and logs: the audit log the person may read (their workspace's, or their own activity).
+  activity: route('GET', 'events_and_logs', '/audit'),
   passkeys: route('GET', 'passkeys'),
   passkeyOptions: route('POST', 'passkeys', '/options'),
   passkeyAdd: route('POST', 'passkeys'),

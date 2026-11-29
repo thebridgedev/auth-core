@@ -259,6 +259,8 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
   const sentLinks: { to: string; purpose: string; token: string }[] = [];
   const requests: RecordedRequest[] = [];
   const invites: FakeInvite[] = [];
+  /** The audit log the fake answers, newest last as added (addActivity). */
+  const activity: { id: string; type: string; time: string; occurredAt: string; workspaceId: string | null; userId: string | null; actor: { kind: string; id: string | null } | null; subject: unknown; data: Record<string, unknown> }[] = [];
   const usage: unknown[] = [];
   /** What the quota read answers for each metric: a snapshot, or null for a metric the plan sets no limit on. */
   const quotas = new Map<string, object | null>();
@@ -1314,6 +1316,20 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
     if (path === '/v2/accounts/members' && method === 'GET') {
       return workspaceRequired() ?? json(200, [...people.values()].filter((each) => each.workspaces.some((w) => w.id === session.workspace)).map((each) => ({ id: `mem-${each.id}`, user: { id: each.id, email: each.email, firstName: each.firstName, lastName: each.lastName }, role: each.workspaces.find((w) => w.id === session.workspace)?.role, teams: [], status: 'active', customParams: {}, ownerOffered: false, lastSignIn: null, joinedAt: null })));
     }
+    if (path === '/v2/events-and-logs/audit' && method === 'GET') {
+      // As Bridge: Owner and Admin (audit:read) read their workspace, anyone else their own activity.
+      const role = person.workspaces.find((w) => w.id === session.workspace)?.role;
+      const whole = session.workspace !== null && (role === 'OWNER' || role === 'ADMIN');
+      const search = url.searchParams.get('search') ?? '';
+      const limit = Number(url.searchParams.get('limit') ?? '50');
+      const start = Number(url.searchParams.get('cursor') ?? '0');
+      const matching = [...activity]
+        .reverse()
+        .filter((each) => (whole ? each.workspaceId === session.workspace : each.userId === person.id))
+        .filter((each) => search === '' || each.type.startsWith(search) || each.userId === search || each.workspaceId === search || each.data['email'] === search);
+      const page = matching.slice(start, start + limit);
+      return json(200, { events: page, next: start + limit < matching.length ? String(start + limit) : null, scope: whole ? 'workspace' : 'own' });
+    }
     if (path === '/v2/identity-access/invites/accept' && method === 'POST') {
       const found = inviteFor(body['token']);
       if (typeof found === 'string') return inviteRefused(found);
@@ -1597,6 +1613,11 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
       flagResults = shape(results);
       visitorFlags = shape(visitor);
       flagsRevision += 1;
+    },
+    /** Records an entry in the fake's audit log; the newest is added last. */
+    addActivity(entry: { type: string; userId: string | null; workspaceId: string | null; actor?: { kind: string; id: string | null } | null; data?: Record<string, unknown>; at?: string }): void {
+      const at = entry.at ?? new Date(now()).toISOString();
+      activity.push({ id: id('evt'), type: entry.type, time: at, occurredAt: at, workspaceId: entry.workspaceId, userId: entry.userId, actor: entry.actor === undefined ? (entry.userId === null ? { kind: 'service', id: 'accounts' } : { kind: 'person', id: entry.userId }) : entry.actor, subject: null, data: entry.data ?? {} });
     },
     setPlans(given: Record<string, unknown>[]): void {
       plans = given;

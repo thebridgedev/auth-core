@@ -90,6 +90,7 @@ describe('contract: every field the SDK sends is one Bridge accepts', () => {
     const invite = await client.team.invites.create({ email: 'new@acme.test', role: 'MEMBER' });
     await client.team.invites.revoke(invite.id);
     await client.team.roles.list({ assignable: true });
+    await client.activity.list({ limit: 10, search: 'accounts.' });
     const change = await client.billing.choosePlan({ plan: 'pro', currency: 'eur', interval: 'month' });
     if (change.status === 'payment_required') await client.billing.confirmCheckout(change.checkout.session);
     await client.billing.portal();

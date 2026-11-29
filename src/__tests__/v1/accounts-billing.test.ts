@@ -67,6 +67,43 @@ describe('accounts: the person, workspaces and the team, over REST', () => {
   });
 });
 
+describe('activity: the audit log the person may read', () => {
+  it("gives an Owner the workspace's activity, newest first, and says so", async () => {
+    const { client, fake, alice, bob } = await aliceClient();
+    fake.addActivity({ type: 'identity.signed_in', userId: bob.id, workspaceId: 'ws-acme', at: '2026-11-26T10:00:00.000Z' });
+    fake.addActivity({ type: 'accounts.member_updated', userId: alice.id, workspaceId: 'ws-acme', data: { user: bob.id, role: 'ADMIN', changed: ['role'] }, at: '2026-11-26T11:00:00.000Z' });
+    fake.addActivity({ type: 'identity.signed_in', userId: bob.id, workspaceId: 'ws-globex', at: '2026-11-26T12:00:00.000Z' });
+    const page = await client.activity.list({ limit: 10 });
+    expect(page.scope).toBe('workspace');
+    expect(page.events.map((each) => each.type)).toEqual(['accounts.member_updated', 'identity.signed_in']);
+    const request = fake.requests.find((each) => each.path.startsWith('/v2/events-and-logs/audit'))!;
+    expect(request.path).toBe('/v2/events-and-logs/audit?limit=10');
+    expect(request.headers['authorization']).toMatch(/^Bearer /);
+  });
+
+  it('gives anyone else only their own activity, and passes the search and the cursor on', async () => {
+    const { fake, alice, bob } = issuerWithPeople();
+    fake.addActivity({ type: 'identity.signed_in', userId: alice.id, workspaceId: 'ws-acme' });
+    fake.addActivity({ type: 'identity.signed_in', userId: bob.id, workspaceId: 'ws-acme' });
+    fake.addActivity({ type: 'identity.signed_out', userId: bob.id, workspaceId: 'ws-acme' });
+    const client = clientOn(fake);
+    const step = await client.signIn.start({ email: 'bob@acme.test', password: PASSWORD });
+    if (!step.done && step.next === 'workspace') await step.choose('ws-acme');
+    const first = await client.activity.list({ limit: 1, search: 'identity.' });
+    expect(first.scope).toBe('own');
+    expect(first.events.map((each) => [each.type, each.userId])).toEqual([['identity.signed_out', bob.id]]);
+    const second = await client.activity.list({ limit: 1, search: 'identity.', cursor: first.next! });
+    expect(second.events.map((each) => [each.type, each.userId])).toEqual([['identity.signed_in', bob.id]]);
+    expect(second.next).toBeNull();
+    expect(fake.requests.some((each) => each.path === `/v2/events-and-logs/audit?limit=1&search=identity.&cursor=${first.next!}`)).toBe(true);
+  });
+
+  it('answers signed-out while nobody is signed in', async () => {
+    const { fake } = issuerWithPeople();
+    await expect(clientOn(fake).activity.list()).rejects.toMatchObject({ kind: 'signed-out' });
+  });
+});
+
 describe('billing: the payer, checkout and the portal', () => {
   const plans = [
     { key: 'free', name: 'Free', free: true, prices: [], features: [], limits: {}, archived: false, description: null, trial: null },
