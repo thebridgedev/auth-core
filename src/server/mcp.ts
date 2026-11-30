@@ -201,7 +201,7 @@ export interface McpGuardOptions {
   readonly fetch?: Fetch;
   /** How far behind the revocation list may fall before checks answer `unavailable`. @default 300000 (5 minutes) */
   readonly maxLagMs?: number;
-  /** How often to fetch new revocation entries. @default 2000 */
+  /** How often to fetch new revocation entries while tokens are being checked; once a minute while none are. A check never answers from a copy more than twice this old. @default 5000 */
   readonly revocationIntervalMs?: number;
   /** The first wait before the issuer's metadata is read again after a failure. @default 1000 */
   readonly discoveryRetryMs?: number;

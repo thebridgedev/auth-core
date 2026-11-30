@@ -23,8 +23,10 @@ import type { RevocationCheck, RevocationVerdict } from './revocation.js';
  * numbered entry, and every verifier follows the list and refuses what it
  * names within seconds.
  *
- * The puller keeps a copy in memory and, every few seconds, fetches only the
- * entries it has not seen yet. It checks every entry's signature against the
+ * The puller keeps a copy in memory and, every few seconds while tokens are
+ * being checked, fetches only the entries it has not seen yet. While nothing
+ * is checked it fetches once a minute, so an idle server costs Bridge almost
+ * nothing; the first check after a quiet spell fetches before it decides. It checks every entry's signature against the
  * app's published keys and never accepts an unsigned or altered one. Each
  * page of the list carries a checkpoint signed with the lane's key, saying
  * how far the lane goes and when; how far behind the copy is counts from that
@@ -68,13 +70,33 @@ export interface RevocationPullerOptions {
    * `jwks`. Pass the same one to the verifier so the keys are fetched once.
    */
   keySet?: KeySet;
-  /** How often to fetch new entries. @default 2000 */
+  /**
+   * How often to fetch new entries while tokens are being checked. Every
+   * fetch asks each lane once, and each counts against Bridge's limit of
+   * requests per network address, so a shorter interval costs every server
+   * copy behind the same address. @default 5000
+   */
   intervalMs?: number;
+  /**
+   * How long without a check before the puller counts as idle and fetches
+   * only every `idleIntervalMs`. The next check after that fetches first if
+   * the copy is older than `freshForMs`, then the puller is back to
+   * `intervalMs`. @default 60000
+   */
+  idleAfterMs?: number;
+  /**
+   * How often an idle puller fetches, so its copy never falls below the
+   * oldest entry the list keeps (15 minutes at least). Never shorter than
+   * `intervalMs`. @default 60000
+   */
+  idleIntervalMs?: number;
   /**
    * How long after a fetch that reached the end of every lane the copy is
    * trusted without fetching again. A check on an older copy fetches first
-   * and decides after, so a process that was frozen, or a puller without
-   * `start()`, never answers from what it knew before.
+   * and decides after, so a process that was frozen, an idle puller, or a
+   * puller without `start()`, never answers from what it knew before. This
+   * is the bound on how long a revocation can take to reach a check while
+   * the list answers: 10 seconds by default.
    * @default twice `intervalMs`
    */
   freshForMs?: number;
@@ -155,14 +177,22 @@ export interface RevocationPuller {
   checkWithin(maxLagMs: number): RevocationCheck;
   /** Fetch new entries now. Never rejects; `status()` says how it went. */
   sync(): Promise<void>;
-  /** Start fetching every `intervalMs`. Without it, checks still fetch when the copy is behind. */
+  /**
+   * Start fetching every `intervalMs` while checked, every `idleIntervalMs`
+   * while not. Without it, checks still fetch when the copy is behind.
+   */
   start(): RevocationPuller;
   /** Stop fetching on a timer. */
   stop(): void;
   status(): RevocationListStatus;
 }
 
-const DEFAULT_INTERVAL_MS = 2000;
+// Every 2 seconds on 4 lanes was 120 requests a minute per server copy, idle or not, all counted against Bridge's
+// 600-a-minute limit per address. Now 48 a minute while checked and 4 a minute while idle; a check still never answers
+// from a copy more than `freshForMs` (10 s) old.
+const DEFAULT_INTERVAL_MS = 5000;
+const DEFAULT_IDLE_AFTER_MS = 60_000;
+const DEFAULT_IDLE_INTERVAL_MS = 60_000;
 const DEFAULT_MAX_LAG_MS = 5 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_CLOCK_TOLERANCE_MS = 5000;
@@ -268,6 +298,8 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
   const appId = options.appId;
   const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
   const freshForMs = options.freshForMs ?? 2 * intervalMs;
+  const idleAfterMs = options.idleAfterMs ?? DEFAULT_IDLE_AFTER_MS;
+  const idleIntervalMs = Math.max(intervalMs, options.idleIntervalMs ?? DEFAULT_IDLE_INTERVAL_MS);
   const maxLagMs = options.maxLagMs ?? DEFAULT_MAX_LAG_MS;
   const clockToleranceMs = options.clockToleranceMs ?? DEFAULT_CLOCK_TOLERANCE_MS;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -541,6 +573,7 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
     const refreshAfterMs = Math.min(freshForMs, limitMs);
     return async (actor: Actor): Promise<RevocationVerdict> => {
       const now = clock();
+      checked(now);
       const broken = () => lanes.find((state) => state.problem !== null);
       if (broken() || lagAt(now) > limitMs) {
         // About to refuse: catch up first, but never ask the list more than once per interval.
@@ -586,9 +619,31 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
   // ---- the timer ----------------------------------------------------------
 
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let timerIdle = false;
   let running = false;
   // Each start() begins a new run; a fetch from an earlier run never schedules another.
   let run = 0;
+  let tick: (() => void) | null = null;
+  // When a check last ran. Starting counts as one, so a server that just started keeps up for a while.
+  let lastCheckAt = -Infinity;
+
+  function schedule(delayMs: number, idle: boolean): void {
+    if (tick === null) return;
+    timer = setTimeout(tick, delayMs);
+    timerIdle = idle;
+    // On Node, a puller must not keep the process alive by itself.
+    (timer as { unref?: () => void }).unref?.();
+  }
+
+  /** A check ran: an idle puller waiting for its next minute goes back to fetching every interval. */
+  function checked(now: number): void {
+    lastCheckAt = now;
+    if (running && timer !== null && timerIdle) {
+      clearTimeout(timer);
+      timer = null;
+      schedule(intervalMs, false);
+    }
+  }
 
   const puller: RevocationPuller = {
     check: checkWithin(maxLagMs),
@@ -598,15 +653,17 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
       if (running) return puller;
       running = true;
       const current = ++run;
-      const tick = () => {
+      lastCheckAt = Math.max(lastCheckAt, clock());
+      const thisTick = () => {
+        timer = null;
         void sync().finally(() => {
-          if (!running || current !== run) return;
-          timer = setTimeout(tick, intervalMs);
-          // On Node, a puller must not keep the process alive by itself.
-          (timer as { unref?: () => void }).unref?.();
+          if (!running || current !== run || timer !== null) return;
+          const idle = clock() - lastCheckAt >= idleAfterMs;
+          schedule(idle ? idleIntervalMs : intervalMs, idle);
         });
       };
-      tick();
+      tick = thisTick;
+      thisTick();
       return puller;
     },
     stop() {

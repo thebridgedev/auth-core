@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **A server checking tokens asks Bridge far less often.** The revocation list is fetched every 5 seconds while tokens are being checked (was every 2 seconds, always), and once a minute while none are (`idleAfterMs`, `idleIntervalMs`). Each fetch asks Bridge once per lane, and every request counts against Bridge's limit per network address, so an idle server copy now makes 4 requests a minute instead of 120, and a busy one 48. A check still never answers from a copy more than 10 seconds old (`freshForMs`, twice the interval): the first check after a quiet spell fetches before it decides. `revocationIntervalMs` still sets the interval.
+
 ## [1.0.0-alpha.18] - 2026-11-30
 
 ### Added
