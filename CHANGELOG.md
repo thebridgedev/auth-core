@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.0.0-alpha.18] - 2026-11-30
+
+### Added
+
+- **The app's user fields at sign-up, and signing in with a username.** `signUp.fields()` says which built-in fields the app asks (first and last name, username, phone number: off, optional or required) and its own fields; `signUp.start` takes `username`, `phoneNumber` and `customParams`. On an app whose people sign in with a username (`signIn.options().signInWith`), `password.forgot(username, { username: true })` resets by username; the code still goes to the email.
+- **Which Bridge packages an app runs.** `createBridge` tells Bridge its package and version once per start (`packages_seen`), so the app's command center can show them.
+- **The workspace's own sign-in code.** A second step that is the workspace's requirement rather than the person's says `reason: 'workspace_code'`: only `verify` and `resend` apply.
+- **The audit log the person may read.** `activity.list({ limit, search, cursor })` answers `{ events, next, scope }` from Bridge's audit log, newest first: the whole workspace for those whose role reads its log (by default Owner and Admin, which hold `audit:read`), else the person's own activity. `scope` (`workspace`, `own`) says which; Bridge decides it, so show it by `scope`, never by the person's role. The test issuer serves it (`addActivity`).
+
+### Fixed
+
+- **A gauge limit holds in a burst.** A hold's `confirm({ level, countedAt })` carries a gauge's level, the confirmed unit included: Bridge sets it in the same step that lets the hold go, so a request right after sees the new level and is refused at the limit, instead of getting the unit while the level waits in the batch. It resolves `{ level }` when Bridge took the level and `{ level: null }` when it took none (a counter, or a Bridge from before): then report the level as before. Take `countedAt` just before counting; Bridge keeps the level counted last. Needs the Bridge server with this change.
+- **A level counted earlier never wins.** `usage.set(actor, metric, level, { countedAt })` stamps the report with when the level was counted (default now), and a waiting level is replaced only by one counted later (of two counted at once, the higher). A delete's count read before another request's create, and sent after it, no longer puts the gauge below what exists.
+
 ## [1.0.0-alpha.17] - 2026-11-30
 
 ### Added
@@ -12,7 +26,6 @@
 - `Me.customFields` are the app's fields with the person's values in the session's workspace, each with `editable` (absent without a workspace). A value Bridge refuses in `me.update({ customFields })` is `invalid`; `fieldProblems(error)` gives each refused field's message by its label. The test issuer checks the values by Bridge's rules too.
 - The test issuer: the email change (both inboxes, the notice and "This wasn't me", `emailChangeNotices`, `adminChangeEmail`, `withoutEmailChange`), and `language`, `managedBy` and `customFields` on a person.
 - The test issuer: `leakPasswords`, `suspend`/`resume`, `blockDomain`, `markThrowaway`, `requireBotCheck`, `setSupportContact`, `setWorkspaceLimit`.
-- **The audit log the person may read.** `activity.list({ limit, search, cursor })` answers `{ events, next, scope }` from Bridge's audit log, newest first: the whole workspace for those whose role reads its log (by default Owner and Admin, which hold `audit:read`), else the person's own activity. `scope` (`workspace`, `own`) says which; Bridge decides it, so show it by `scope`, never by the person's role. The test issuer serves it (`addActivity`).
 - **Email codes.** On an app set to codes (`emailConfirmationOf(await signIn.options()) === 'code'`), `emailCode.request(email)` emails a six-digit code and answers a step `{ next: 'verify_code', email, expiresIn, resendIn, verify(code), resend() }` (the address partly hidden; the same answer for an address with no account). `signUp.start` answers the same kind of step (`verify(code)`, then `choosePassword(password)` after `password_required`), and `password.forgot` answers one whose right code gives `{ next: 'reset_password', token }` for `password.set`; a code reset never signs in. Link apps are unchanged.
 - **The second step's ways.** `next: 'second_step'` now names its `method` (`totp`, `email`, `sms`) and the other `methods`, with `chooseMethod(method)` ("Use another way"), `useRecoveryCode(code)`, `verify(code, { remember })`, `rememberDays`, `recovery`, `email`, `note: 'texts_unavailable'` and, while an authenticator app is set up on the way, `setup` (`secret` and the `otpauth://` `uri`). `next: 'second_step_setup'` has `methods` and `setUpTotp()`. The done step carries `recoveryCodes` once, `recoveryCodesLeft` and `rememberedForDays`. An older Bridge, which only texts, reads as `method: 'sms'`.
 - **Remembered devices.** With "Remember this device" the SDK keeps Bridge's secret for this device per app (in `signUpStorage`) and sends it as `device` with a password sign-in, a workspace choice, a sign-in link and an email code, so the second step is skipped here for the app's days.
@@ -38,11 +51,6 @@
 
 - A refusal for a suspended person (`access_denied`, `user_suspended`) is now the kind `suspended`, not `forbidden`; its `code` is still `user_suspended`. Renewing a suspended person's session ends it (`access-removed`), as before.
 - `createBridgeServer`'s `strictLagMs` (writes and sensitive actions) defaults to 90 seconds, as Bridge's own Access Layer; reads stay at 5 minutes.
-
-### Fixed
-
-- **A gauge limit holds in a burst.** A hold's `confirm({ level, countedAt })` carries a gauge's level, the confirmed unit included: Bridge sets it in the same step that lets the hold go, so a request right after sees the new level and is refused at the limit, instead of getting the unit while the level waits in the batch. It resolves `{ level }` when Bridge took the level and `{ level: null }` when it took none (a counter, or a Bridge from before): then report the level as before. Take `countedAt` just before counting; Bridge keeps the level counted last. Needs the Bridge server with this change.
-- **A level counted earlier never wins.** `usage.set(actor, metric, level, { countedAt })` stamps the report with when the level was counted (default now), and a waiting level is replaced only by one counted later (of two counted at once, the higher). A delete's count read before another request's create, and sent after it, no longer puts the gauge below what exists.
 
 ## [1.0.0-alpha.16] - Unreleased
 
