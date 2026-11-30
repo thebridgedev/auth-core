@@ -63,7 +63,7 @@ export interface BridgeServerOptions {
   readonly maxLagMs?: number;
   /** The tighter limit for `verify(..., { strict: true })`, for writes and sensitive actions. @default 90000 (90 seconds, as Bridge's own Access Layer) */
   readonly strictLagMs?: number;
-  /** How often to fetch new revocation entries. @default 2000 */
+  /** How often to fetch new revocation entries while tokens are being checked; once a minute while none are. A check never answers from a copy more than twice this old. @default 5000 */
   readonly revocationIntervalMs?: number;
   /** How often counted usage is sent. @default 5000 */
   readonly usageFlushMs?: number;

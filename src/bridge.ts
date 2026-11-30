@@ -243,11 +243,14 @@ export function createBridge(options: BridgeOptions) {
   const entitlements = createEntitlements(flags);
 
   let started = false;
+  // While the start restores the stored session: the start loads the flags right after, so a load for the restore would
+  // be a second request on every page that opens signed in.
+  let restoring = false;
   const whoChanged = () => {
     quotas.reset();
     gate.reset();
     flags.reset();
-    void flags.load();
+    if (!(restoring && options.loadFlags !== false)) void flags.load();
     if (started) void live.start();
   };
   for (const name of ['signed-in', 'signed-out', 'workspace-changed', 'session-stale', 'token-refreshed', 'error'] as const) {
@@ -280,7 +283,12 @@ export function createBridge(options: BridgeOptions) {
     if (started) return Promise.resolve();
     starting ??= (async () => {
       await discovery.get({ now });
-      await session.restore();
+      restoring = true;
+      try {
+        await session.restore();
+      } finally {
+        restoring = false;
+      }
       if (options.loadFlags !== false) await flags.load();
       started = true;
       events.emit('ready', { issuer });

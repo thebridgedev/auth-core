@@ -6,6 +6,16 @@
 
 - **One workspace's flags and limits, with no request in hand (TBP-339).** For a scheduled job or an admin task: `flags.forWorkspace(workspaceId, hints?)` and `usage.quota(metric, { workspace })` read with the app key and `Bridge-Workspace`. The results are the app key's, so rules on a person never match. Bridge's refusal (a workspace of another app) is thrown; while Bridge cannot answer, `forWorkspace` gives every flag its fallback and `quota` throws. Each answer is kept per workspace for `workspaceReadsTtlMs` (30 seconds by default; 0 asks every time). `usage.quota(actor, metric, options?)` is unchanged.
 
+## [1.0.0-alpha.19] - 2026-11-30
+
+### Fixed
+
+- **Flags are read once when a page opens signed in.** Restoring the stored session no longer reads the flags before the start reads them again: one request per page load instead of two.
+
+### Changed
+
+- **A server checking tokens asks Bridge far less often.** The revocation list is fetched every 5 seconds while tokens are being checked (was every 2 seconds, always), and once a minute while none are (`idleAfterMs`, `idleIntervalMs`). Each fetch asks Bridge once per lane, and every request counts against Bridge's limit per network address, so an idle server copy now makes 4 requests a minute instead of 120, and a busy one 48. A check still never answers from a copy more than 10 seconds old (`freshForMs`, twice the interval): the first check after a quiet spell fetches before it decides. `revocationIntervalMs` still sets the interval.
+
 ## [1.0.0-alpha.18] - 2026-11-30
 
 ### Added

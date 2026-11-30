@@ -49,7 +49,7 @@ export type AppSettingsResolver = (appId: string) => AppSettings | null | Promis
 /** How every app's revocation list is followed. The app, its lanes and its keys come from its settings. */
 export type AppRevocationOptions = Pick<
   RevocationPullerOptions,
-  'intervalMs' | 'freshForMs' | 'maxLagMs' | 'clockToleranceMs' | 'timeoutMs' | 'pageSize' | 'headers' | 'onEntry'
+  'intervalMs' | 'idleAfterMs' | 'idleIntervalMs' | 'freshForMs' | 'maxLagMs' | 'clockToleranceMs' | 'timeoutMs' | 'pageSize' | 'headers' | 'onEntry'
 >;
 
 export interface AppVerifiersOptions {

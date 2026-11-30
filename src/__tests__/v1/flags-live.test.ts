@@ -41,6 +41,34 @@ describe('flags: results only, over OFREP', () => {
     expect(failed.reason('x')).toEqual({ reason: 'ERROR', why: 'bad', entitlement: null });
   });
 
+  it('loads the results once when a page opens with a stored session, not once for the restore and again for the start', async () => {
+    const { fake } = issuerWithPeople();
+    fake.setFlags({ reports: true });
+    const storage = memoryStorage();
+    const first = clientOn(fake, { storage });
+    await first.signIn.start({ email: 'alice@acme.test', password: PASSWORD });
+    await first.ready;
+    await flush();
+    const before = evaluations(fake).length;
+    // The page opens again: the stored session is restored, then the start loads the flags.
+    const reloaded = clientOn(fake, { storage });
+    await reloaded.ready;
+    await flush();
+    expect(reloaded.flags.enabled('reports')).toBe(true);
+    expect(evaluations(fake).length - before).toBe(1);
+  });
+
+  it('still loads the results when the person signs in after the start', async () => {
+    const { fake } = issuerWithPeople();
+    fake.setFlags({ reports: true });
+    const client = clientOn(fake);
+    await client.ready;
+    await client.signIn.start({ email: 'alice@acme.test', password: PASSWORD });
+    await flush();
+    expect(evaluations(fake).filter((request) => request.headers['authorization'] !== undefined)).toHaveLength(1);
+    expect(client.flags.enabled('reports')).toBe(true);
+  });
+
   it('revalidates with the ETag: an unchanged answer is a 304 and keeps the results', async () => {
     const { fake } = issuerWithPeople();
     fake.setFlags({ reports: true });
