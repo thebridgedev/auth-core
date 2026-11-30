@@ -7,6 +7,10 @@
 - **One workspace's flags and limits, with no request in hand (TBP-339).** For a scheduled job or an admin task: `flags.forWorkspace(workspaceId, hints?)` and `usage.quota(metric, { workspace })` read with the app key and `Bridge-Workspace`. The results are the app key's, so rules on a person never match. Bridge's refusal (a workspace of another app) is thrown; while Bridge cannot answer, `forWorkspace` gives every flag its fallback and `quota` throws. Each answer is kept per workspace for `workspaceReadsTtlMs` (30 seconds by default; 0 asks every time). `usage.quota(actor, metric, options?)` is unchanged.
 - **A time limit on every call to Bridge (TBP-1041).** The SDK gives up on its own calls to Bridge after 10 seconds, the management client's figure, instead of waiting as long as the runtime does. A timeout is a `network` error, "Bridge did not answer within N ms.", never a sign-out: a person's write on the app's server answers 503 in time, and a renewal that never answers lets go of the cross-tab lock. `createBridge` and `createBridgeServer` take `timeoutMs` to choose another limit. The token checks keep their own 5 second limits; the app's own API called through `bridge.fetch` gets no limit.
 
+### Fixed
+
+- **A page that opens signed in reads the payment lock once (TBP-1040).** The restore's sign-in read it, and the start read it again and dropped the first answer. The start now reads it only when nobody has since the person or workspace last changed, or when that read failed.
+
 ## [1.0.0-alpha.19] - 2026-11-30
 
 ### Fixed

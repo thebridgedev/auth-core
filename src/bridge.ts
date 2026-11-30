@@ -298,7 +298,8 @@ export function createBridge(options: BridgeOptions) {
       started = true;
       events.emit('ready', { issuer });
       void quotas.refresh();
-      void gate.refresh();
+      // The restore's sign-in may have started this read already: one read per page load.
+      void gate.refreshUnlessRead();
       void live.start();
       void reportPackages();
     })().finally(() => {
