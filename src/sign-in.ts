@@ -121,6 +121,12 @@ export type SignInStep =
       /** `texts_unavailable`: the code came by email because texts are not available now. Say so plainly. */
       readonly note?: 'texts_unavailable';
       /**
+       * `workspace_code`: not a second step but the workspace's own requirement: it asks every member to prove their
+       * inbox at sign-in, and this sign-in did not. The code went to the person's email (`email`); show it as a sign-in code.
+       * Only `verify` and `resend` apply: no other way, recovery code or remembered device stands in for it.
+       */
+      readonly reason?: 'workspace_code';
+      /**
        * Set while an authenticator app is being set up on the way (`setUpTotp`): the key to type, in groups, and the
        * `otpauth://` address to draw as a QR code. The app's first code then finishes it (`verify`).
        */
@@ -679,6 +685,7 @@ export function createSignIn(deps: SignInDeps) {
       // An older Bridge says nothing: a texted second step has its backup code.
       recovery: answer.recovery === undefined ? answer.method === undefined : answer.recovery === true,
       ...(answer.note === 'texts_unavailable' ? { note: 'texts_unavailable' as const } : {}),
+      ...(answer.reason === 'workspace_code' ? { reason: 'workspace_code' as const } : {}),
       ...setup,
       verify: async (code, options) => onward(await post(ROUTES.secondStep, { flow, code: code.replace(/[\s-]/g, ''), ...remember(options) })),
       useRecoveryCode: async (code, options) => onward(await post(ROUTES.secondStep, { flow, recovery_code: code.trim(), ...remember(options) })),
