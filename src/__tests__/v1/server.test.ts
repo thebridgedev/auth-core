@@ -586,6 +586,26 @@ describe('server: gauges, strict limits and quotas', () => {
     await server.close();
   });
 
+  it('stamps a level with when it was counted, and a level counted earlier never replaces one waiting that was counted later', async () => {
+    const { server, ring, requests } = await setUp();
+    const actor = await server.verify(withBearer(await personToken(ring)));
+    const t = (seconds: number) => new Date(Date.UTC(2026, 10, 30, 10, 0, seconds));
+    // A delete counted 1 at :01; a create counted 2 at :02 and was handed over first.
+    server.usage.set(actor, 'tickets', 2, { countedAt: t(2) });
+    server.usage.set(actor, 'tickets', 1, { countedAt: t(1) });
+    // Of two counted at the same moment, the higher waits.
+    server.usage.set(actor, 'storage.gb', 5, { countedAt: t(3) });
+    server.usage.set(actor, 'storage.gb', 4, { countedAt: t(3) });
+    expect(() => server.usage.set(actor, 'tickets', 1, { countedAt: new Date('not a time') })).toThrow(BridgeError);
+    await server.usage.flush();
+    const body = sent(requests, '/v2/billing/usage')[0]!.body as { reports: Record<string, unknown>[] };
+    expect(body.reports.map(({ metric, quantity, time }) => ({ metric, quantity, time }))).toEqual([
+      { metric: 'tickets', quantity: 2, time: t(2).toISOString() },
+      { metric: 'storage.gb', quantity: 5, time: t(3).toISOString() },
+    ]);
+    await server.close();
+  });
+
   it('refuses a level that is not a number of 0 or more, a metric that is not a name, and setting without the app key', async () => {
     const { server, ring } = await setUp();
     const actor = await server.verify(withBearer(await personToken(ring)));

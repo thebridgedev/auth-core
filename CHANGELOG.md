@@ -24,6 +24,7 @@
 ### Fixed
 
 - **A gauge limit holds in a burst.** A hold's `confirm({ level, countedAt })` carries a gauge's level, the confirmed unit included: Bridge sets it in the same step that lets the hold go, so a request right after sees the new level and is refused at the limit, instead of getting the unit while the level waits in the batch. It resolves `{ level }` when Bridge took the level and `{ level: null }` when it took none (a counter, or a Bridge from before): then report the level as before. Take `countedAt` just before counting; Bridge keeps the level counted last. Needs the Bridge server with this change.
+- **A level counted earlier never wins.** `usage.set(actor, metric, level, { countedAt })` stamps the report with when the level was counted (default now), and a waiting level is replaced only by one counted later (of two counted at once, the higher). A delete's count read before another request's create, and sent after it, no longer puts the gauge below what exists.
 
 ## [1.0.0-alpha.16] - Unreleased
 
