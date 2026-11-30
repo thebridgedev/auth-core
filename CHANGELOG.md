@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.0.0-alpha.19] - 2026-11-30
+
 ### Fixed
 
 - **Flags are read once when a page opens signed in.** Restoring the stored session no longer reads the flags before the start reads them again: one request per page load instead of two.
