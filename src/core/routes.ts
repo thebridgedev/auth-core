@@ -229,6 +229,8 @@ export const ROUTES = {
 
   // Accounts.
   me: route('GET', 'accounts', '/me'),
+  // The app's user fields its sign-up form asks: open to anyone, nothing about anyone.
+  signUpFields: route('GET', 'accounts', '/apps/{appId}/custom-fields'),
   meUpdate: route('PATCH', 'accounts', '/me'),
   meDelete: route('DELETE', 'accounts', '/me'),
   workspaces: route('GET', 'accounts', '/workspaces'),
