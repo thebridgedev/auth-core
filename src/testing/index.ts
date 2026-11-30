@@ -438,6 +438,7 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
           live: `${v2}/live`,
           live_visitor: `${v2}/live/apps/${appId}`,
           ...(live.offered ? { live_connection: `${v2}/live/apps/${appId}/connection` } : {}),
+          packages_seen: `${v2}/app-registry/packages-seen`,
           events_and_logs: `${v2}/events-and-logs`,
           invites: `${v2}/identity-access/invites`,
           invite_preview: `${at}/invites/preview`,
@@ -1314,6 +1315,7 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
       return json(200, { ended: true });
     }
 
+    if (method === 'POST' && path === '/v2/app-registry/packages-seen') return personOf(headers) === null ? unauthorized() : json(202, {});
     if (path === `/v2/live/apps/${appId}/connection`) return json(200, { kind: 'appsync-events', endpoint: 'wss://live.bridge.test/event/realtime', host: 'live-http.bridge.test', region: 'test-1' });
     if (path === `/v2/live/apps/${appId}/channels`) return json(200, { channels: channelsFor(null) });
     if (path === `/v2/live/apps/${appId}/history`) return json(200, historyFrom(url.searchParams.get('cursor') ?? `/app/${appId}#0`));

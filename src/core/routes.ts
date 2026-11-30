@@ -66,6 +66,7 @@ export type EndpointName =
   | 'live'
   | 'live_visitor'
   | 'live_connection'
+  | 'packages_seen'
   | 'events_and_logs'
   | 'approval_requests'
   | 'approvals'
@@ -122,6 +123,7 @@ export const CONTRACT_PATHS: Readonly<Record<EndpointName, string>> = {
   live: '/v2/live',
   live_visitor: '/v2/live/apps/{appId}',
   live_connection: '/v2/live/apps/{appId}/connection',
+  packages_seen: '/v2/app-registry/packages-seen',
   events_and_logs: '/v2/events-and-logs',
   approval_requests: '/v2/identity-access/approval-requests',
   approvals: '/v2/identity-access/approvals',
@@ -246,6 +248,8 @@ export const ROUTES = {
 
   // Accounts.
   me: route('GET', 'accounts', '/me'),
+  // The app's user fields its sign-up form asks: open to anyone, nothing about anyone.
+  signUpFields: route('GET', 'accounts', '/apps/{appId}/custom-fields'),
   meUpdate: route('PATCH', 'accounts', '/me'),
   meDelete: route('DELETE', 'accounts', '/me'),
   workspaces: route('GET', 'accounts', '/workspaces'),
@@ -297,6 +301,8 @@ export const ROUTES = {
   liveVisitorChannels: route('GET', 'live_visitor', '/channels'),
   liveVisitorHistory: route('GET', 'live_visitor', '/history'),
   liveConnection: route('GET', 'live_connection'),
+  // Which Bridge package and version runs: said once each time the client starts, with the person's token. Information only.
+  packageSeen: route('POST', 'packages_seen'),
 } as const satisfies Readonly<Record<string, Route>>;
 
 export type RouteName = keyof typeof ROUTES;

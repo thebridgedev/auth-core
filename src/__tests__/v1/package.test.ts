@@ -24,6 +24,10 @@ describe('the package', () => {
     expect(pkg.version).toMatch(/^1\.0\.0-alpha\.\d+$/);
   });
 
+  it('tells Bridge the version its package.json says (TBP-868)', async () => {
+    expect((await import('../../version.js')).VERSION).toBe(pkg.version);
+  });
+
   it('exports the browser entry, the server (and its Node-only file queue and MCP middleware), the CLI sign-in helper, the verifier, i18n and the testing fakes', () => {
     expect(Object.keys(pkg.exports).sort()).toEqual(['.', './cli', './i18n', './package.json', './server', './server/node', './testing', './verifier']);
   });

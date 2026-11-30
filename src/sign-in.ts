@@ -248,7 +248,10 @@ export type HandoffStep =
     };
 
 export interface SignInInput {
+  /** The person's email; leave it empty and give `username` on an app whose people sign in with one (`signInWith`). */
   readonly email: string;
+  /** Their username, on an app whose `signInWith` is `username`: sent in place of the email. */
+  readonly username?: string;
   readonly password: string;
   /** Sign in straight to this workspace. */
   readonly workspace?: string;
@@ -260,6 +263,10 @@ export interface SignUpInput {
   readonly password?: string;
   readonly firstName?: string;
   readonly lastName?: string;
+  /** The app's other user fields, as `signUp.fields()` says it asks them: a username, a phone number, its own fields by label. */
+  readonly username?: string;
+  readonly phoneNumber?: string;
+  readonly customParams?: readonly { readonly label: string; readonly value: string }[];
   /** `true` for a new workspace with no name yet, or its name. Leave out for none. */
   readonly workspace?: boolean | string;
   /**
@@ -373,6 +380,16 @@ export interface HandoffInput {
   readonly workspace?: string;
 }
 
+/** How a user field is asked at sign-up. */
+export type FieldAsked = 'off' | 'optional' | 'required';
+
+/** The fields an app's sign-up form asks beside email and password. */
+export interface SignUpFields {
+  readonly builtIn: { readonly firstName: FieldAsked; readonly lastName: FieldAsked; readonly username: FieldAsked; readonly phoneNumber: FieldAsked };
+  /** The app's own fields that are on: by `label` (sent back as `customParams`), shown as `userLabel`, checked against `type`. */
+  readonly own: readonly { readonly label: string; readonly userLabel: string; readonly type: 'email' | 'phone' | 'number' | 'integer' | 'text' | 'regex' | 'boolean'; readonly regex?: string; readonly asked: 'optional' | 'required' }[];
+}
+
 /** What the app's sign-in page can show before anyone signs in. */
 export interface SignInOptions {
   /** The app, and what its profile in Bridge gives for the page's header. */
@@ -425,6 +442,8 @@ export interface SignInOptions {
    * Read it with `emailConfirmationOf`.
    */
   readonly emailConfirmation?: 'code' | 'link';
+  /** What the sign-in form asks for: `username` on an app set to it; absent: the email. Codes and resets still go to the email. */
+  readonly signInWith?: 'email' | 'username';
   /** The second step, as the app sets it: whether it is on, the ways it allows, and how many days a device may be remembered. */
   readonly secondStep?: { readonly on: boolean; readonly methods: readonly SecondStepMethod[]; readonly rememberDeviceDays: number };
   /**
@@ -905,7 +924,7 @@ export function createSignIn(deps: SignInDeps) {
       async start(input: SignInInput): Promise<SignInStep> {
         const pkce = await createPkce();
         const answer = await post(ROUTES.signIn, {
-          email: input.email,
+          ...(input.username === undefined || input.username === '' ? { email: input.email } : { username: input.username }),
           password: input.password,
           ...proofOf(pkce),
           ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
@@ -941,6 +960,15 @@ export function createSignIn(deps: SignInDeps) {
 
     signUp: {
       /**
+       * The fields the app's sign-up form asks, beside email and password: each built-in one off, optional or
+       * required, and the app's own fields that are on. An older Bridge, which says none: first and last name, optional.
+       */
+      async fields(): Promise<SignUpFields> {
+        const answer = (await call<{ signUp?: SignUpFields }>(deps.fetch, deps.endpoints().url(ROUTES.signUpFields, { appId: deps.endpoints().metadata.appId }), { method: 'GET' })).body;
+        return answer.signUp ?? { builtIn: { firstName: 'optional', lastName: 'optional', username: 'off', phoneNumber: 'off' }, own: [] };
+      },
+
+      /**
        * Starts a sign-up. Nothing is made until the address is proved: Bridge
        * sends an email link, and the answer is the same whether or not the
        * address already has an account.
@@ -960,6 +988,9 @@ export function createSignIn(deps: SignInDeps) {
           ...languageOf(),
           ...(input.firstName === undefined ? {} : { firstName: input.firstName }),
           ...(input.lastName === undefined ? {} : { lastName: input.lastName }),
+          ...(input.username === undefined || input.username === '' ? {} : { username: input.username }),
+          ...(input.phoneNumber === undefined || input.phoneNumber === '' ? {} : { phoneNumber: input.phoneNumber }),
+          ...(input.customParams === undefined || input.customParams.length === 0 ? {} : { customParams: input.customParams }),
           ...(input.workspace === undefined || input.workspace === false ? {} : { workspace: input.workspace }),
           ...(input.attribution === undefined ? {} : { attribution: input.attribution }),
           ...(input.plan === undefined || input.plan === '' ? {} : { plan: input.plan }),
@@ -1221,8 +1252,9 @@ export function createSignIn(deps: SignInDeps) {
        * it answers the code step instead: the right code gives the token for `set`, and a code reset never
        * signs anyone in.
        */
-      async forgot(email: string): Promise<EmailCodeStep<PasswordResetToken> | undefined> {
-        const answer = await post(ROUTES.passwordForgot, { email, ...linkOf(), ...languageOf() });
+      async forgot(email: string, by: { readonly username?: boolean } = {}): Promise<EmailCodeStep<PasswordResetToken> | undefined> {
+        // By username, on an app whose people sign in with one: the code still goes to their email.
+        const answer = await post(ROUTES.passwordForgot, { ...(by.username === true ? { username: email } : { email }), ...linkOf(), ...languageOf() });
         return answer?.next === 'verify_code' ? resetCodeStep(answer) : undefined;
       },
       /**
