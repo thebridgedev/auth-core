@@ -188,10 +188,32 @@ export interface UsageHold {
   readonly used: number;
   /** How long Bridge keeps the hold before giving the unit back itself. */
   readonly expiresInSeconds: number;
-  /** The action happened: the unit counts now. Once only; asking again does nothing. */
-  confirm(): Promise<void>;
+  /**
+   * The action happened: the unit counts now. Once only; asking again does nothing. For a gauge, pass the `level` it
+   * is at now that the action happened (your own count): Bridge sets it in the same step that lets the hold go, so the
+   * next request sees it at once and never gets a unit this one used. A level older than one Bridge already
+   * has changes nothing. Resolves with the gauge's level Bridge now holds when it took the level (null when it took
+   * none: a counter, or a Bridge that does not take one yet, so report the level as before).
+   */
+  confirm(options?: ConfirmOptions): Promise<ConfirmAnswer>;
   /** The action did not happen: the unit goes back. Once only; a hold already gone is not an error. */
   giveBack(): Promise<void>;
+}
+
+/** What a confirm answers: the gauge's level Bridge holds now when the confirm carried one it took, null otherwise. */
+export interface ConfirmAnswer {
+  readonly level: number | null;
+}
+
+export interface ConfirmOptions {
+  /** A gauge's level now, the confirmed unit included: a whole number of 0 or more. Leave out for a counter. */
+  readonly level?: number;
+  /**
+   * When the level was counted: take it just before counting. Bridge keeps the level counted last, so of two requests
+   * that finish close together, the one that counted earlier (and may have missed the other's) never replaces the
+   * other's. @default now
+   */
+  readonly countedAt?: Date;
 }
 
 export interface HoldOptions {
@@ -767,12 +789,15 @@ export function createBridgeServer(options: BridgeServerOptions) {
           body: { metric, decision, quantity },
         });
         const held = answer.body;
-        let done: Promise<void> | null = null;
-        const finish = (route: typeof ROUTES.usageHoldConfirm | typeof ROUTES.usageHoldGiveBack, goneIsFine: boolean): Promise<void> => {
-          done ??= call(fetchFn, endpoints.url(route, { holdId: held.id }), { method: route.method, apiKey, headers: { 'Bridge-Workspace': workspace } }).then(
-            () => undefined,
-            (error: unknown) => {
-              if (goneIsFine && error instanceof BridgeError && error.status === 404) return;
+        let done: Promise<ConfirmAnswer> | null = null;
+        const finish = (route: typeof ROUTES.usageHoldConfirm | typeof ROUTES.usageHoldGiveBack, goneIsFine: boolean, body?: Record<string, unknown>): Promise<ConfirmAnswer> => {
+          done ??= call<{ level?: unknown } | null | undefined>(fetchFn, endpoints.url(route, { holdId: held.id }), { method: route.method, apiKey, headers: { 'Bridge-Workspace': workspace }, ...(body === undefined ? {} : { body }) }).then(
+            (answered): ConfirmAnswer => {
+              const level = answered.body?.level;
+              return { level: typeof level === 'number' && Number.isSafeInteger(level) && level >= 0 ? level : null };
+            },
+            (error: unknown): ConfirmAnswer => {
+              if (goneIsFine && error instanceof BridgeError && error.status === 404) return { level: null };
               // Not finished: asking again may work.
               done = null;
               throw error;
@@ -786,8 +811,15 @@ export function createBridgeServer(options: BridgeServerOptions) {
           limit: held.limit,
           used: held.used,
           expiresInSeconds: held.expiresInSeconds,
-          confirm: () => finish(ROUTES.usageHoldConfirm, false),
-          giveBack: () => finish(ROUTES.usageHoldGiveBack, true),
+          confirm: (confirmOptions: ConfirmOptions = {}) => {
+            const { level, countedAt = new Date() } = confirmOptions;
+            if (level === undefined) return finish(ROUTES.usageHoldConfirm, false);
+            if (!Number.isSafeInteger(level) || level < 0) return Promise.reject(new BridgeError('invalid', 'A gauge level is a whole number of 0 or more.'));
+            if (!(countedAt instanceof Date) || Number.isNaN(countedAt.getTime())) return Promise.reject(new BridgeError('invalid', 'countedAt is the time the level was counted.'));
+            // The time the level was counted: Bridge keeps the newest level, so one counted earlier never replaces it.
+            return finish(ROUTES.usageHoldConfirm, false, { level, time: countedAt.toISOString() });
+          },
+          giveBack: () => finish(ROUTES.usageHoldGiveBack, true).then(() => undefined),
         };
       },
       /**

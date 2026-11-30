@@ -623,6 +623,74 @@ describe('server: gauges, strict limits and quotas', () => {
     await server.close();
   });
 
+  it('confirms a gauge\'s hold with the level it is at now, in the same call, so the next hold sees it at once (TBP-989)', async () => {
+    const { server, ring, requests } = await setUp({
+      respond: (request) => {
+        if (request.url === HOLDS) return Response.json({ id: HOLD_ID, metric: 'tickets', limit: 3, used: 1, expiresInSeconds: 120 }, { status: 201 });
+        if (request.url === `${HOLDS}/${HOLD_ID}/confirm`) return Response.json({ confirmed: true, level: 2 });
+        return undefined;
+      },
+    });
+    const actor = await server.verify(withBearer(await personToken(ring)));
+    const hold = await server.usage.hold(actor, 'tickets');
+    await expect(hold.confirm({ level: -1 })).rejects.toMatchObject({ kind: 'invalid' });
+    await expect(hold.confirm({ level: 1.5 })).rejects.toMatchObject({ kind: 'invalid' });
+    expect(sent(requests, '/confirm')).toHaveLength(0);
+    await expect(hold.confirm({ level: 2, countedAt: new Date('2026-11-30T10:00:00.000Z') })).resolves.toEqual({ level: 2 });
+    await expect(hold.confirm({ level: 2 })).resolves.toEqual({ level: 2 });
+    const [confirmed, ...again] = sent(requests, '/confirm');
+    expect(confirmed!.body).toEqual({ level: 2, time: '2026-11-30T10:00:00.000Z' });
+    expect(again).toHaveLength(0);
+    // Nothing waits in the batch: the level went with the confirm.
+    expect(server.usage.pending()).toBe(0);
+    // A Bridge that took no level (a counter, or one from before) answers none: the caller reports the level as before.
+    const plain = await setUp({ respond: (request) => (request.url === HOLDS ? Response.json({ id: HOLD_ID, metric: 'exports', limit: 3, used: 0, expiresInSeconds: 120 }, { status: 201 }) : request.url.endsWith('/confirm') ? Response.json({ confirmed: true }) : undefined) });
+    const plainHold = await plain.server.usage.hold(await plain.server.verify(withBearer(await personToken(plain.ring))), 'exports');
+    await expect(plainHold.confirm()).resolves.toEqual({ level: null });
+    await plain.server.close();
+    await server.close();
+  });
+
+  it('parallel holds against Billing\'s rules: confirmed with their level, never more succeed than the limit allows (TBP-989)', async () => {
+    // Billing's rules (usage.ts): a hold counts the level and the open holds; a confirm lets the hold go and, with a level, sets it.
+    const LIMIT = 3;
+    let level = 0;
+    const open = new Set<string>();
+    let next = 0;
+    const { server, ring } = await setUp({
+      respond: (request, body) => {
+        if (request.url === HOLDS) {
+          if (level + open.size + 1 > LIMIT) return Response.json({ reason: 'limit_reached', metric: 'tickets', limit: LIMIT, used: level + open.size, type: 'urn:bridge:problem:limit-reached', title: 'Payment Required', status: 402 }, { status: 402, headers: { 'content-type': 'application/problem+json' } });
+          const id = String(++next).padStart(24, '0');
+          open.add(id);
+          return Response.json({ id, metric: 'tickets', limit: LIMIT, used: level, expiresInSeconds: 120 }, { status: 201 });
+        }
+        const confirm = /\/usage\/holds\/(\w+)\/confirm$/.exec(request.url);
+        if (confirm !== null) {
+          open.delete(confirm[1]!);
+          const sentLevel = (body as { level?: number } | null)?.level;
+          if (typeof sentLevel === 'number') level = Math.max(level, sentLevel);
+          return Response.json({ confirmed: true, level });
+        }
+        return undefined;
+      },
+    });
+    const actor = await server.verify(withBearer(await personToken(ring)));
+    let made = 0;
+    const createOne = async (): Promise<'made' | 'refused'> => {
+      const hold = await server.usage.hold(actor, 'tickets').catch((error: unknown) => (isLimitReached(error) ? null : Promise.reject(error)));
+      if (hold === null) return 'refused';
+      made += 1;
+      await hold.confirm({ level: made });
+      return 'made';
+    };
+    const first = await Promise.all(Array.from({ length: 6 }, createOne));
+    const after = [await createOne(), await createOne()];
+    expect([...first, ...after].filter((each) => each === 'made')).toHaveLength(LIMIT);
+    expect(made).toBe(LIMIT);
+    await server.close();
+  });
+
   it('gives a held unit back with a DELETE, once, and a hold already gone is not an error; confirming one that is gone is', async () => {
     let gone = false;
     const { server, ring, requests } = await setUp({

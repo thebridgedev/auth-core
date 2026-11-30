@@ -21,6 +21,10 @@
 - **Create an account in one click, and linking.** After a social sign-in with no account, `error.reason` names the provider used. A provider whose address Bridge emailed (Facebook, Microsoft outside the app's directory) is linked to the account once the person signs in the way they already do on this device: the done step says `linked`.
 - **Passkeys.** `passkeys.rename(id, name)`; the list carries the provider's name and icon (`authenticator`), `credentialId`, `rpId` and `userHandle`; the browser is told through the Signal API (where it has it) which passkeys are still the person's after the list and a removal, and that one Bridge does not know is gone. The test issuer and `fakeWebAuthn` do the same (`signIn` option, `linkedProviders`, `signals`).
 
+### Fixed
+
+- **A gauge limit holds in a burst.** A hold's `confirm({ level, countedAt })` carries a gauge's level, the confirmed unit included: Bridge sets it in the same step that lets the hold go, so a request right after sees the new level and is refused at the limit, instead of getting the unit while the level waits in the batch. It resolves `{ level }` when Bridge took the level and `{ level: null }` when it took none (a counter, or a Bridge from before): then report the level as before. Take `countedAt` just before counting; Bridge keeps the level counted last. Needs the Bridge server with this change.
+
 ## [1.0.0-alpha.16] - Unreleased
 
 ### Added

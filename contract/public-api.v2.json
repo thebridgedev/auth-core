@@ -2,7 +2,7 @@
   "about": "A pinned copy of the endpoints Bridge's public API promises, from Bridge's API contract: each one's method, path, callers and the body fields it accepts. The contract test checks every route the SDK calls, and the fields it sends, against it. To update: copy the contract's endpoints at a newer commit and change `source`.",
   "source": {
     "file": "tools/access/public-api.json",
-    "commit": "7cf5ed4fc0a531d508f81f096e152239d2c53594"
+    "commit": "7ec3cb63ae92de0218c1b6c09c15822156406a78"
   },
   "endpoints": [
     {
@@ -130,6 +130,26 @@
     {
       "method": "GET",
       "path": "/v2/accounts/apps/{appId}/users",
+      "public": false,
+      "callers": [
+        "person",
+        "service:mcp"
+      ],
+      "fields": []
+    },
+    {
+      "method": "DELETE",
+      "path": "/v2/accounts/apps/{appId}/users/{userId}",
+      "public": false,
+      "callers": [
+        "person",
+        "service:mcp"
+      ],
+      "fields": []
+    },
+    {
+      "method": "GET",
+      "path": "/v2/accounts/apps/{appId}/users/{userId}/deletion-preview",
       "public": false,
       "callers": [
         "person",
@@ -708,6 +728,7 @@
         "addresses",
         "displayName",
         "emails",
+        "enterpriseUser",
         "entitlements",
         "externalId",
         "groups",
@@ -763,6 +784,7 @@
         "addresses",
         "displayName",
         "emails",
+        "enterpriseUser",
         "entitlements",
         "externalId",
         "groups",
@@ -800,6 +822,7 @@
         "addresses",
         "displayName",
         "emails",
+        "enterpriseUser",
         "entitlements",
         "externalId",
         "groups",
@@ -873,6 +896,7 @@
         "addresses",
         "displayName",
         "emails",
+        "enterpriseUser",
         "entitlements",
         "externalId",
         "groups",
@@ -928,6 +952,7 @@
         "addresses",
         "displayName",
         "emails",
+        "enterpriseUser",
         "entitlements",
         "externalId",
         "groups",
@@ -965,6 +990,7 @@
         "addresses",
         "displayName",
         "emails",
+        "enterpriseUser",
         "entitlements",
         "externalId",
         "groups",
@@ -990,11 +1016,31 @@
       ]
     },
     {
+      "method": "DELETE",
+      "path": "/v2/accounts/users/{userId}",
+      "public": false,
+      "callers": [
+        "app_key",
+        "service:mcp"
+      ],
+      "fields": []
+    },
+    {
       "method": "GET",
       "path": "/v2/accounts/users/{userId}",
       "public": false,
       "callers": [
         "app_key"
+      ],
+      "fields": []
+    },
+    {
+      "method": "GET",
+      "path": "/v2/accounts/users/{userId}/deletion-preview",
+      "public": false,
+      "callers": [
+        "app_key",
+        "service:mcp"
       ],
       "fields": []
     },
@@ -2469,7 +2515,10 @@
       "callers": [
         "app_key"
       ],
-      "fields": []
+      "fields": [
+        "level",
+        "time"
+      ]
     },
     {
       "method": "GET",
