@@ -67,6 +67,7 @@ const limit = flags.get('export-rows', 1000);
 - `forRequest` sends the caller's own credential and Bridge works out the results for it: rules on the person, the workspace, its plan and the key's privileges apply. A request with no credential, or one Bridge refuses or cannot answer, gets an empty set: every flag gives its fallback (gates fail closed).
 - An app key acting for a workspace names it: `bridge.flags.forRequest(request, {}, { workspace })`.
 - A public route (no one signed in): `bridge.flags.forVisitor(hints?)` gives only the flags marked public (`bridge flag create <key> --public`); `hints` are facts your server knows.
+- A scheduled job or admin task (no request): `bridge.flags.forWorkspace(workspaceId, hints?)` reads one workspace's results with the app key; rules on a person never match, and an answer is kept for `workspaceReadsTtlMs` (30 s; 0 asks every time).
 - A flag the plan does not include: `flags.reason('exports').entitlement` names the plan feature, so you can answer with an upgrade offer.
 
 **How the server stays current.** It asks Bridge on each request, with the caller's credential, so a flag changed in the dashboard or with `bridge flag on|off|update` applies to the next request: there is nothing to refresh and no restart. `forVisitor` keeps an answer for `visitorFlagsTtlMs` (10 s by default; 0 asks every time). Browsers follow changes live (Live `flags.revision_changed`). Bridge sends no webhook when a flag changes, so do not build one: ask per request on the server, and let the browser client's Live updates redraw the page.
@@ -101,6 +102,7 @@ try {
 - Count what happened ("count this"): `bridge.usage.count(actor, 'exports.made')`, sent in batches; a retried batch never counts twice.
 - A gauge (how many exist now): `bridge.usage.set(actor, 'projects', 4)`.
 - Read the limit and use on the server: `await bridge.usage.quota(actor, 'projects')` gives `{ used, limit, policy, … }`, or `null` when the plan sets no limit.
+- With no actor (a scheduled job): `await bridge.usage.quota('projects', { workspace })`, with the app key; kept for `workspaceReadsTtlMs`.
 - A `metered` limit is never refused; the overage is billed.
 - Short-lived processes call `await bridge.usage.flush()` before ending; `bridge.close()` flushes and stops. To survive a crash, pass `usageStore: fileUsageQueue({ dir })` from `@nebulr-group/bridge-auth-core/server/node`.
 

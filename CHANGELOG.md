@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **One workspace's flags and limits, with no request in hand (TBP-339).** For a scheduled job or an admin task: `flags.forWorkspace(workspaceId, hints?)` and `usage.quota(metric, { workspace })` read with the app key and `Bridge-Workspace`. The results are the app key's, so rules on a person never match. Bridge's refusal (a workspace of another app) is thrown; while Bridge cannot answer, `forWorkspace` gives every flag its fallback and `quota` throws. Each answer is kept per workspace for `workspaceReadsTtlMs` (30 seconds by default; 0 asks every time). `usage.quota(actor, metric, options?)` is unchanged.
+
 ## [1.0.0-alpha.18] - 2026-11-30
 
 ### Added
