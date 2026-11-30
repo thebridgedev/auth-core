@@ -8,6 +8,8 @@ This is the **1.0 alpha** line, for the new version of The Bridge. It is publish
 npm install @nebulr-group/bridge-auth-core@alpha
 ```
 
+**Supported versions:** Node 20.19 or later (`engines.node >=20.19.0`), built and tested on the oldest and newest Node line (20 and 26) from the packed package before every publish. The browser entry and `/server` also run on edge runtimes (Cloudflare Workers, Vercel and Next.js edge, Deno): they use only `fetch` and Web Crypto, and a test bundles them with no Node built-in. `/server/node` is for Node only.
+
 ## One setting: the issuer
 
 Copy your app's **issuer** from its settings in The Bridge. It is the only address the SDK needs. Every endpoint is read from the issuer's published metadata, at version 2 of The Bridge's API, so the SDK never builds an address itself.
