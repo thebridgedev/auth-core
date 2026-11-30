@@ -110,6 +110,17 @@ describe('logout() takes where to go from Bridge, so the app configures nothing'
     expect(own.went).toEqual(['/sign-in']);
   });
 
+  it('goes to the hosted page\'s signed-out address when Bridge names no sign-out page but the app\'s users sign in there', async () => {
+    const signIn = { location: 'hosted', main: 'https://acme.test', path: '/auth/login', emailLinks: 'hosted', returnPath: '/auth/oauth-callback', url: 'https://auth.bridge.test/app-1/', signedOutUrl: 'https://auth.bridge.test/app-1/signed-out' };
+    const hosted = await signedInClient({ appOrigins: undefined }, { signIn });
+    await hosted.client.logout();
+    expect(hosted.went).toEqual(['https://auth.bridge.test/app-1/signed-out']);
+    // Bridge's own sign-out page, when it names one, still decides.
+    const named = await signedInClient({ appOrigins: undefined }, { signIn, signOut: { page: 'https://acme.test/goodbye', origins: ORIGINS } });
+    await named.client.logout();
+    expect(named.went).toEqual(['https://acme.test/goodbye']);
+  });
+
   it('lets a chosen address through only on one of the app\'s origins as Bridge lists them (wildcards as Bridge matches them); any other is refused and the default used', async () => {
     const allowed = ['https://acme.test/bye', 'https://app.acme.test/bye', 'http://localhost:5173/bye'];
     for (const to of allowed) {

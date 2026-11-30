@@ -19,6 +19,7 @@ import { createRecheck } from './recheck.js';
 import { createHosted } from './hosted.js';
 import { createSecurity } from './security.js';
 import { createLogout } from './logout.js';
+import { signInPlaceOf } from './sign-in-place.js';
 import { createSignIn } from './sign-in.js';
 import { ROUTES } from './core/routes.js';
 import { call } from './core/http.js';
@@ -214,8 +215,14 @@ export function createBridge(options: BridgeOptions) {
     pageOrigin: () => (typeof location !== 'undefined' && typeof location.origin === 'string' && location.origin !== 'null' ? location.origin : null),
     appOrigins: options.appOrigins ?? [],
     signedOutPage: options.signedOutPage ?? '/auth/login',
-    // Where to go, from Bridge: the sign-in options' `signOut`, read when signing out.
-    settings: async () => (await flows.signIn.options()).signOut,
+    // Where to go, from Bridge: the sign-in options' `signOut`, read when signing out. A Bridge that names no
+    // `signOut` but says the app's users sign in on its hosted page sends them to where that page says they land.
+    settings: async () => {
+      const answer = await flows.signIn.options();
+      if (answer.signOut !== undefined) return answer.signOut;
+      const place = signInPlaceOf(answer);
+      return place?.location === 'hosted' && place.signedOutUrl !== null ? { page: place.signedOutUrl, origins: [] } : undefined;
+    },
     navigate: options.navigate === undefined ? defaultNavigate : options.navigate,
   });
   const accounts = createAccounts({ endpoints, fetch: watchedFetch, session, renewed: () => void gate.refresh() });
