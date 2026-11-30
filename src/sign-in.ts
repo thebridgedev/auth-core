@@ -557,6 +557,8 @@ interface CodeAnswer {
   readonly remember_days?: unknown;
   readonly recovery?: unknown;
   readonly note?: unknown;
+  /** On a second step: `workspace_code` when it is the workspace's own sign-in code, not the person's second step. */
+  readonly reason?: unknown;
   readonly setup?: unknown;
   readonly expires_in?: unknown;
   readonly resend_in?: unknown;
