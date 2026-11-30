@@ -51,6 +51,13 @@
     "commit": "7ec3cb63ae92de0218c1b6c09c15822156406a78",
     "note": "bridge-server integration/batch-signin-methods (M42, TBP-989/991 gauge holds), merged in integration/stage-bundle"
   },
+  "alsoFromBatch": {
+    "commit": "9324bf507e01742743d75e47e831d347144d5f72",
+    "note": "bridge-server batch-login-polish (TBP-870, TBP-864, TBP-55): the language field on the email requests, and POST links/preview",
+    "endpoints": [
+      "POST /v2/identity-access/apps/{appId}/links/preview"
+    ]
+  },
   "endpoints": [
     {
       "method": "GET",
