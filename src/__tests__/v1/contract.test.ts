@@ -148,4 +148,8 @@ describe('contract: every field the SDK sends is one Bridge accepts', () => {
   it("usage reports go in the one field Bridge's usage endpoint takes", () => {
     expect(promised.get('POST /v2/billing/usage')?.fields).toEqual(['reports']);
   });
+
+  it("a hold's confirm sends a gauge's level in the fields Bridge's confirm takes", () => {
+    expect(promised.get('POST /v2/billing/usage/holds/{holdId}/confirm')?.fields).toEqual(['level', 'time']);
+  });
 });

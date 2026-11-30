@@ -47,6 +47,10 @@
       "PUT /v2/identity-access/sign-in-settings/providers/{provider}"
     ]
   },
+  "alsoFromSignInMethods": {
+    "commit": "7ec3cb63ae92de0218c1b6c09c15822156406a78",
+    "note": "bridge-server integration/batch-signin-methods (M42, TBP-989/991 gauge holds), merged in integration/stage-bundle"
+  },
   "endpoints": [
     {
       "method": "GET",
@@ -173,6 +177,26 @@
     {
       "method": "GET",
       "path": "/v2/accounts/apps/{appId}/users",
+      "public": false,
+      "callers": [
+        "person",
+        "service:mcp"
+      ],
+      "fields": []
+    },
+    {
+      "method": "DELETE",
+      "path": "/v2/accounts/apps/{appId}/users/{userId}",
+      "public": false,
+      "callers": [
+        "person",
+        "service:mcp"
+      ],
+      "fields": []
+    },
+    {
+      "method": "GET",
+      "path": "/v2/accounts/apps/{appId}/users/{userId}/deletion-preview",
       "public": false,
       "callers": [
         "person",
@@ -757,6 +781,7 @@
         "addresses",
         "displayName",
         "emails",
+        "enterpriseUser",
         "entitlements",
         "externalId",
         "groups",
@@ -812,6 +837,7 @@
         "addresses",
         "displayName",
         "emails",
+        "enterpriseUser",
         "entitlements",
         "externalId",
         "groups",
@@ -849,6 +875,7 @@
         "addresses",
         "displayName",
         "emails",
+        "enterpriseUser",
         "entitlements",
         "externalId",
         "groups",
@@ -922,6 +949,7 @@
         "addresses",
         "displayName",
         "emails",
+        "enterpriseUser",
         "entitlements",
         "externalId",
         "groups",
@@ -977,6 +1005,7 @@
         "addresses",
         "displayName",
         "emails",
+        "enterpriseUser",
         "entitlements",
         "externalId",
         "groups",
@@ -1014,6 +1043,7 @@
         "addresses",
         "displayName",
         "emails",
+        "enterpriseUser",
         "entitlements",
         "externalId",
         "groups",
@@ -1039,11 +1069,31 @@
       ]
     },
     {
+      "method": "DELETE",
+      "path": "/v2/accounts/users/{userId}",
+      "public": false,
+      "callers": [
+        "app_key",
+        "service:mcp"
+      ],
+      "fields": []
+    },
+    {
       "method": "GET",
       "path": "/v2/accounts/users/{userId}",
       "public": false,
       "callers": [
         "app_key"
+      ],
+      "fields": []
+    },
+    {
+      "method": "GET",
+      "path": "/v2/accounts/users/{userId}/deletion-preview",
+      "public": false,
+      "callers": [
+        "app_key",
+        "service:mcp"
       ],
       "fields": []
     },
@@ -2525,7 +2575,10 @@
       "callers": [
         "app_key"
       ],
-      "fields": []
+      "fields": [
+        "level",
+        "time"
+      ]
     },
     {
       "method": "GET",
