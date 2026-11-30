@@ -4,6 +4,13 @@
     "file": "tools/access/public-api.json",
     "commit": "7cf5ed4fc0a531d508f81f096e152239d2c53594"
   },
+  "alsoFromBatch": {
+    "commit": "9324bf507e01742743d75e47e831d347144d5f72",
+    "note": "bridge-server batch-login-polish (TBP-870, TBP-864, TBP-55): the language field on the email requests, and POST links/preview",
+    "endpoints": [
+      "POST /v2/identity-access/apps/{appId}/links/preview"
+    ]
+  },
   "endpoints": [
     {
       "method": "GET",
@@ -3898,6 +3905,15 @@
     },
     {
       "method": "POST",
+      "path": "/v2/identity-access/apps/{appId}/links/preview",
+      "public": true,
+      "callers": [],
+      "fields": [
+        "token"
+      ]
+    },
+    {
+      "method": "POST",
       "path": "/v2/identity-access/apps/{appId}/magic-link",
       "public": true,
       "callers": [],
@@ -3906,6 +3922,7 @@
         "code_challenge",
         "code_challenge_method",
         "email",
+        "language",
         "link_address",
         "redirect_uri",
         "request"
@@ -3944,7 +3961,8 @@
       "fields": [
         "code_challenge",
         "code_challenge_method",
-        "email"
+        "email",
+        "language"
       ]
     },
     {
@@ -4014,6 +4032,7 @@
       "callers": [],
       "fields": [
         "email",
+        "language",
         "link_address"
       ]
     },
@@ -4313,6 +4332,7 @@
         "firstName",
         "interval",
         "invite",
+        "language",
         "lastName",
         "link_address",
         "password",

@@ -18,6 +18,7 @@ import { browserCeremonies, type WebAuthnCeremonies } from './passkeys.js';
 import { createRecheck } from './recheck.js';
 import { createHosted } from './hosted.js';
 import { createSecurity } from './security.js';
+import { createLogout } from './logout.js';
 import { createSignIn } from './sign-in.js';
 import { ROUTES } from './core/routes.js';
 import { call } from './core/http.js';
@@ -51,6 +52,29 @@ export interface BridgeOptions {
    * did not register. @default the app's first email-links address
    */
   readonly linkAddress?: string;
+  /**
+   * The language of the screen the person is on, as a language tag (`da`, `nb`, `sv-SE`), or a function that gives it
+   * when asked. Sent with sign-up, sign-in link, password recovery, passkey setup and confirm-it-is-you requests, so
+   * Bridge writes the email in it: without one the email follows the person's own language, then the workspace's, then
+   * English. A value that is not a language tag is left out.
+   */
+  readonly language?: string | (() => string | undefined);
+  /**
+   * @deprecated Not needed: `logout({ redirectTo })` takes the app's browser origins from Bridge (the sign-in options'
+   * `signOut.origins`). Still read for one release: the origins listed here are allowed too.
+   */
+  readonly appOrigins?: readonly string[];
+  /**
+   * The app's own sign-in page, where `logout()` goes when Bridge names no sign-out page (the app's settings list no
+   * sign-out address and its users sign in in the app) and it is given no destination, or one it refuses: a path on
+   * this page's origin. @default '/auth/login'
+   */
+  readonly signedOutPage?: string;
+  /**
+   * How `logout()` takes the browser to its destination. A framework plugin gives its router's, so no page reloads.
+   * `null`: `logout()` only answers where to go. @default `location.assign` in a browser
+   */
+  readonly navigate?: ((to: string) => void | Promise<void>) | null;
   /** The browser's side of passkey ceremonies. @default `@simplewebauthn/browser` */
   readonly webauthn?: WebAuthnCeremonies;
   /** The fetch to call Bridge with. @default the platform fetch */
@@ -177,10 +201,23 @@ export function createBridge(options: BridgeOptions) {
   });
   const flags = new Flags({ issuer, endpoints, fetch: watchedFetch, storage, session, onError });
   const live = new Live({ endpoints, fetch: fetchFn, session, onError }, options.live === false ? { enabled: false } : (options.live ?? {}));
-  const flows = createSignIn({ issuer, endpoints, fetch: fetchFn, signUpStorage: options.signUpStorage ?? storage, session, ceremonies: options.webauthn ?? browserCeremonies(), ...(options.linkAddress === undefined ? {} : { linkAddress: options.linkAddress }) });
-  const recheck = createRecheck({ issuer, endpoints, fetch: fetchFn, signUpStorage: options.signUpStorage ?? storage, session, ceremonies: options.webauthn ?? browserCeremonies(), ...(options.linkAddress === undefined ? {} : { linkAddress: options.linkAddress }) });
+  const language = typeof options.language === 'function' ? options.language : () => options.language as string | undefined;
+  const flows = createSignIn({ issuer, endpoints, fetch: fetchFn, signUpStorage: options.signUpStorage ?? storage, session, ceremonies: options.webauthn ?? browserCeremonies(), language, ...(options.linkAddress === undefined ? {} : { linkAddress: options.linkAddress }) });
+  const recheck = createRecheck({ issuer, endpoints, fetch: fetchFn, signUpStorage: options.signUpStorage ?? storage, session, ceremonies: options.webauthn ?? browserCeremonies(), language, ...(options.linkAddress === undefined ? {} : { linkAddress: options.linkAddress }) });
   const security = createSecurity({ issuer, endpoints, fetch: fetchFn, session, signUpStorage: options.signUpStorage ?? storage });
   const hosted = createHosted({ issuer, endpoints, fetch: fetchFn, storage: options.signUpStorage ?? storage, session });
+  const defaultNavigate = (to: string): void => {
+    if (typeof location !== 'undefined' && typeof location.assign === 'function') location.assign(to);
+  };
+  const logout = createLogout({
+    signOut: () => session.signOut(),
+    pageOrigin: () => (typeof location !== 'undefined' && typeof location.origin === 'string' && location.origin !== 'null' ? location.origin : null),
+    appOrigins: options.appOrigins ?? [],
+    signedOutPage: options.signedOutPage ?? '/auth/login',
+    // Where to go, from Bridge: the sign-in options' `signOut`, read when signing out.
+    settings: async () => (await flows.signIn.options()).signOut,
+    navigate: options.navigate === undefined ? defaultNavigate : options.navigate,
+  });
   const accounts = createAccounts({ endpoints, fetch: watchedFetch, session, renewed: () => void gate.refresh() });
   const billingReturn = options.billingReturn;
   const billing = createBilling({ endpoints, fetch: watchedFetch, session, renewed: () => void gate.refresh(), ...(billingReturn === undefined ? {} : { returnUrl: typeof billingReturn === 'function' ? billingReturn : () => billingReturn }), changed: () => {
@@ -360,6 +397,8 @@ export function createBridge(options: BridgeOptions) {
         passkeys: flows.passkeys,
         password: flows.password,
         invites: flows.invites,
+        /** What an email link is, without using it: see `links.preview`. */
+        links: flows.links,
         /** Another app's sign-in request, for Bridge's hosted page: see `request.use`. */
         request: flows.request,
         /** Hosted mode: sign in on the page Bridge hosts for the app, and come back signed in. */
@@ -381,8 +420,14 @@ export function createBridge(options: BridgeOptions) {
         /** Agents asking the person to approve an action: the person's list, and their answer. */
         approvals: accounts.approvals,
         billing,
-        /** Signs out here, in every tab, and at Bridge. */
+        /** Signs out here, in every tab, and at Bridge. Stays where it is: see `logout` to choose where the person goes. */
         signOut: () => session.signOut(),
+        /**
+         * Signs out, then stays (`{ silent: true }`), goes where you chose (`{ redirectTo }`, only an address of the
+         * app's own), or goes to the app's own sign-in page. Everything listening hears `signed-out`, and the session
+         * ends at Bridge, so a copied token stops working.
+         */
+        logout: logout,
         /** The person's access token, for calling the Child App's own API by hand. Prefer `fetch`. */
         token: () => session.accessToken(),
       },
