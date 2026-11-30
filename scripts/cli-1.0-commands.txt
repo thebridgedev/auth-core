@@ -25,6 +25,12 @@ bridge auth flagged-sign-ups
 bridge auth sign-up-counts
 bridge auth leaked-passwords [mode]
 bridge auth admin-notices [on|off]
+bridge auth user-fields
+bridge auth user-fields list
+bridge auth user-fields add <name>
+bridge auth user-fields set <field>
+bridge auth user-fields remove <field>
+bridge auth sign-in-with [choice]
 bridge app
 bridge app list
 bridge app create
@@ -181,6 +187,9 @@ bridge domain
 bridge domain list
 bridge domain block <domain>
 bridge domain unblock <domain>
+bridge email
+bridge email list
+bridge email unblock <address>
 bridge doctor
 bridge info
 bridge info app
