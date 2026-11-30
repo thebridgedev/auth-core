@@ -14,7 +14,7 @@
  */
 import { Discovery, type IssuerMetadata } from '../core/discovery.js';
 import { BridgeError } from '../core/errors.js';
-import { call, platformFetch, withoutRedirects, type Fetch } from '../core/http.js';
+import { call, platformFetch, withTimeout, withoutRedirects, type Fetch } from '../core/http.js';
 import { REVOCATION_LANES, ROUTES } from '../core/routes.js';
 import { randomId } from '../core/util.js';
 import { fallbackType, FlagSet, resultsOf, type Hint } from '../flags.js';
@@ -59,6 +59,11 @@ export interface BridgeServerOptions {
    */
   readonly audience?: string;
   readonly fetch?: Fetch;
+  /**
+   * How long each call to Bridge for flags and usage may take before it gives up with a `network` error (a write's
+   * workspace check then answers 503). The token checks keep their own 5 second limits. @default 10000
+   */
+  readonly timeoutMs?: number;
   /** How far behind the revocation list may fall before checks answer `unavailable`. @default 300000 (5 minutes) */
   readonly maxLagMs?: number;
   /** The tighter limit for `verify(..., { strict: true })`, for writes and sensitive actions. @default 90000 (90 seconds, as Bridge's own Access Layer) */
@@ -281,9 +286,10 @@ export function createBridgeServer(options: BridgeServerOptions) {
   if (options.appKey && typeof window !== 'undefined' && typeof document !== 'undefined') {
     throw new BridgeError('misconfigured', 'createBridgeServer holds the app key and runs only on a server, never in a browser.');
   }
-  const fetchFn = options.fetch ?? platformFetch();
+  const givenFetch = options.fetch ?? platformFetch();
+  const fetchFn = withTimeout(givenFetch, options.timeoutMs);
   // The key set, the revocation lanes and key introspection are read only where the metadata says, never via a redirect.
-  const guardedFetch = withoutRedirects(fetchFn);
+  const guardedFetch = withoutRedirects(givenFetch);
   // 90 seconds, as Bridge's own Access Layer refuses writes; reads stay at 5 minutes (`maxLagMs`).
   const strictLagMs = options.strictLagMs ?? 90_000;
   const maxQueued = options.maxQueuedReports ?? 10_000;

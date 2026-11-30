@@ -372,6 +372,19 @@ describe('server: a workspace that is not active or not paid can only be read', 
     await server.close();
   });
 
+  it('refuses a write with 503 within the time limit when Bridge takes the flag call and never answers (TBP-1041)', async () => {
+    const stalled = (request: Request) => (request.url.endsWith('/evaluate/flags') ? (new Promise(() => undefined) as unknown as Response) : undefined);
+    const { server, ring } = await setUp({ respond: stalled, timeoutMs: 100 });
+    const token = await personToken(ring);
+    await server.verify(withBearer(token));
+    const started = Date.now();
+    const result = await server.check(write(token));
+    expect(refusal(result)).toMatchObject({ kind: 'unavailable', status: 503, code: 'workspace-state-unavailable' });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    if (!result.ok) expect((result.error.cause as Error).message).toBe('Bridge did not answer within 100 ms.');
+    await server.close();
+  });
+
   it('lets a write through in an active, paid workspace, and hands back the flag results it read', async () => {
     const { server, ring, requests } = await setUp({ flags: [ACTIVE, PAID, { key: 'reports', value: true, reason: 'STATIC' }] });
     const result = await server.check(write(await personToken(ring)));
