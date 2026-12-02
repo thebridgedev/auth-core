@@ -525,6 +525,11 @@ export interface PasswordRules {
    * Absent from an older Bridge.
    */
   readonly leakedPasswords?: 'off' | 'warn' | 'refuse';
+  /**
+   * Whether the app shows the password strength meter under its new-password fields: false when the app hid it.
+   * Absent from an older Bridge: shown.
+   */
+  readonly strengthMeter?: boolean;
 }
 
 /** An email link Bridge sent, as it lands on the app's page: `#bridge=<kind>&token=<token>`. */

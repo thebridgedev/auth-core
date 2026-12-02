@@ -4,6 +4,7 @@
 
 ### Added
 
+- **`PasswordRules.strengthMeter`.** False when the app hides the password strength meter under its new-password fields; absent from an older Bridge, which means shown.
 - **`password.leaked(password)`.** Whether a new password has appeared in a public data leak, for a page to say so as it is typed: only the first five characters of its SHA-1 leave the browser, Bridge answers the leaked suffixes under them and the match is made in the browser. `true`, `false` (also on an app set to Off) or `null` when it cannot be told; it never throws. `PasswordRules.leakedPasswords` says what the app does: `off`, `warn` or `refuse` (Block).
 
 ### Changed
