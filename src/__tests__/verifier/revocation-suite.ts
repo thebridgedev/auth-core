@@ -205,7 +205,7 @@ export function defineRevocationSuite(runtime: string): void {
         expect(await verifyToken(revocations)).toBe('revoked');
       });
 
-      it('by default fetches every 15 seconds while checked, and once a minute once nothing has checked for a minute (TBP-1025, TBP-1113)', async () => {
+      it('by default fetches every 5 seconds while checked, and once a minute once nothing has checked for a minute (TBP-1025)', async () => {
         // The timer is in the test's hands: every setTimeout the puller asks for is recorded, and fired here.
         const timers: Array<{ fn: () => void; ms: number }> = [];
         const setSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
@@ -226,28 +226,28 @@ export function defineRevocationSuite(runtime: string): void {
           const revocations = puller().start();
           await revocations.sync();
           await settle();
-          expect(timers.at(-1)!.ms).toBe(15_000);
+          expect(timers.at(-1)!.ms).toBe(5000);
 
-          // Checked: the next fetch 15 seconds on.
-          clock += 15_000;
+          // Checked: the next fetch 5 seconds on.
+          clock += 5000;
           expect(await verifyToken(revocations)).toBe('accepted');
           await fire(revocations);
-          expect(timers.at(-1)!.ms).toBe(15_000);
+          expect(timers.at(-1)!.ms).toBe(5000);
 
           // Nothing checks for a minute: the next fetch is a minute on.
           clock += 61_000;
           await fire(revocations);
           expect(timers.at(-1)!.ms).toBe(60_000);
 
-          // A check on the idle copy: it is more than 20 seconds old, so the check fetches before it decides, and sees what was revoked meanwhile.
+          // A check on the idle copy: it is more than 10 seconds old, so the check fetches before it decides, and sees what was revoked meanwhile.
           await list.revoke('sessions', { kind: 'session', id: 'sess-idle' });
           clock += 30_000;
           const before = members();
           expect(await verifyToken(revocations, personClaims({ sid: 'sess-idle' }))).toBe('revoked');
           expect(members()).toBe(before + 1);
-          // And the puller is back to every 15 seconds.
+          // And the puller is back to every 5 seconds.
           await settle();
-          expect(timers.at(-1)!.ms).toBe(15_000);
+          expect(timers.at(-1)!.ms).toBe(5000);
           revocations.stop();
         } finally {
           setSpy.mockRestore();
