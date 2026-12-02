@@ -12,12 +12,13 @@
  *
  * Runs on Node and edge runtimes: it uses only `fetch` and Web Crypto.
  */
-import { Discovery, type IssuerMetadata } from '../core/discovery.js';
+import { Discovery, type Endpoints, type IssuerMetadata } from '../core/discovery.js';
 import { BridgeError } from '../core/errors.js';
 import { call, platformFetch, withoutRedirects, type Fetch } from '../core/http.js';
 import { REVOCATION_LANES, ROUTES } from '../core/routes.js';
 import { randomId } from '../core/util.js';
 import { fallbackType, FlagSet, resultsOf, type Hint } from '../flags.js';
+import { packagesToSay } from '../core/packages.js';
 import { snapshotOf, type QuotaRead, type QuotaSnapshot } from '../quota.js';
 import {
   createCredentialVerifier,
@@ -85,6 +86,13 @@ export interface BridgeServerOptions {
   readonly discoveryRetryMs?: number;
   /** Debug messages. Never receives a credential. */
   readonly log?: (message: string, details?: Record<string, unknown>) => void;
+  /**
+   * The packages built on this one, such as `{ name: 'bridge-nestjs', version: '1.0.0-alpha.8' }`, as `createBridge` takes
+   * them: with the app key, the server says them to Bridge once when it starts, so the app's command center shows the
+   * backend without anyone signing in. auth-core itself is said only when no package is named. Information only; nothing
+   * waits for it, and a failure is logged once and dropped. Without the app key nothing is said.
+   */
+  readonly packages?: readonly { readonly name: string; readonly version: string }[];
 }
 
 export interface VerifyOptions {
@@ -326,6 +334,22 @@ export function createBridgeServer(options: BridgeServerOptions) {
     });
     puller = made;
     metadata = found;
+    void sayPackages(endpoints);
+  }
+
+  // Which Bridge packages this server runs: said once, as soon as the metadata is read, with the app key, so a
+  // backend shows in the app's command center without a sign-in. Never waited for; a failure is logged once and dropped.
+  async function sayPackages(endpoints: Endpoints): Promise<void> {
+    const apiKey = options.appKey;
+    if (apiKey === undefined || apiKey === '' || !endpoints.offers(ROUTES.packageSeen)) return;
+    const url = endpoints.url(ROUTES.packageSeen);
+    const said = await Promise.allSettled(
+      packagesToSay(options.packages).map((each) => call(fetchFn, url, { method: 'POST', apiKey, body: { package: each.name, version: each.version } })),
+    );
+    const failed = said.find((each): each is PromiseRejectedResult => each.status === 'rejected');
+    if (failed !== undefined) {
+      options.log?.('The packages this server runs could not be said to Bridge; they are not sent again.', { error: failed.reason instanceof Error ? failed.reason.message : String(failed.reason) });
+    }
   }
 
   /** Sets up the token checks once the metadata can be read. Calls made while it cannot fail at once, until the next try. */

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BridgeError } from '../../core/errors.js';
+import { VERSION } from '../../version.js';
 import { createBridgeServer, isLimitReached, quotaExceededBody, type BridgeServerOptions } from '../../server/index.js';
 import { APP, makeKeyRing, mint, type KeyRing } from '../verifier/fixtures.js';
 import { fakeRevocationList, makeLaneKey, type LaneKey } from '../verifier/revocation-fixtures.js';
@@ -813,5 +814,59 @@ describe('server: gauges, strict limits and quotas', () => {
     expect(read!.headers.get('bridge-workspace')).toBe('ws-acme');
     expect(await server.usage.quota(actor, 'exports.made')).toBeNull();
     await server.close();
+  });
+});
+
+describe('the packages a server runs (TBP-1048)', () => {
+  const SEEN = `${ORIGIN}/v2/app-registry/packages-seen`;
+  const offering = {
+    issuer: ISSUER,
+    token_endpoint: `${ORIGIN}/v2/identity-access/apps/${APP}/token`,
+    introspection_endpoint: `${ORIGIN}/v2/identity-access/apps/${APP}/introspect`,
+    jwks_uri: JWKS,
+    bridge_app: APP,
+    bridge_access_token_audience: AUDIENCE,
+    bridge_revocation_lanes: Object.fromEntries(LANES.map((lane) => [lane, `${LIST}/${lane}`])),
+    bridge_endpoints: { '2': { sign_in: `${ORIGIN}/v2/identity-access/apps/${APP}/sign-in`, accounts: `${ORIGIN}/v2/accounts`, billing: `${ORIGIN}/v2/billing`, flags: `${ORIGIN}/v2/flags`, packages_seen: SEEN } },
+  };
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('says its packages once at start, with the app key and no sign-in, and auth-core only when none is named', async () => {
+    const { requests, server } = await setUp({ metadata: offering, packages: [{ name: 'bridge-nestjs', version: '1.0.0-alpha.8' }, { name: 'auth-core', version: '9.9.9' }], respond: (request) => (request.url === SEEN ? new Response(null, { status: 202 }) : undefined) });
+    await server.ready;
+    await settled();
+    const said = requests.filter((each) => each.url === SEEN);
+    expect(said.map((each) => each.body)).toEqual([{ package: 'bridge-nestjs', version: '1.0.0-alpha.8' }]);
+    expect(said[0]!.headers.get('x-api-key')).toBe('app-key-1');
+    expect(said[0]!.headers.get('authorization')).toBeNull();
+    await server.close();
+
+    const alone = await setUp({ metadata: offering, respond: (request) => (request.url === SEEN ? new Response(null, { status: 202 }) : undefined) });
+    await alone.server.ready;
+    await settled();
+    expect(alone.requests.filter((each) => each.url === SEEN).map((each) => each.body)).toEqual([{ package: 'auth-core', version: VERSION }]);
+    await alone.server.close();
+  });
+
+  it('says nothing without the app key or to an issuer that lists no such endpoint, and a failure never breaks the start', async () => {
+    const keyless = await setUp({ metadata: offering, appKey: undefined as unknown as string });
+    await keyless.server.ready;
+    await settled();
+    expect(keyless.requests.some((each) => each.url === SEEN)).toBe(false);
+    await keyless.server.close();
+
+    const quiet = await setUp();
+    await quiet.server.ready;
+    await settled();
+    expect(quiet.requests.some((each) => each.url.endsWith('/packages-seen'))).toBe(false);
+    await quiet.server.close();
+
+    const logged: string[] = [];
+    const failing = await setUp({ metadata: offering, log: (message) => logged.push(message), respond: (request) => (request.url === SEEN ? new Response(null, { status: 500 }) : undefined) });
+    await failing.server.ready;
+    await settled();
+    await settled();
+    expect(logged.filter((each) => each.includes('could not be said'))).toHaveLength(1);
+    await failing.server.close();
   });
 });

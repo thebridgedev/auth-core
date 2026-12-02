@@ -24,7 +24,7 @@ import { signInPlaceOf } from './sign-in-place.js';
 import { createSignIn } from './sign-in.js';
 import { ROUTES } from './core/routes.js';
 import { call } from './core/http.js';
-import { VERSION } from './version.js';
+import { packagesToSay } from './core/packages.js';
 
 export interface BridgeOptions {
   /**
@@ -105,8 +105,8 @@ export interface BridgeOptions {
   readonly discovery?: DiscoveryOptions;
   /**
    * The packages built on this one, such as `{ name: 'bridge-svelte', version: '1.0.0-alpha.19' }`: each is said to Bridge
-   * once when the client starts, beside auth-core itself, so the app's command center shows which packages and versions
-   * it runs. Information only; nothing waits for it, and a failure is never an error.
+   * once when the client starts, so the app's command center shows which packages and versions it runs. auth-core itself
+   * is said only when no package is named: through a plugin it is the plugin's part. Information only; nothing waits for it, and a failure is never an error.
    */
   readonly packages?: readonly { readonly name: string; readonly version: string }[];
   /** For tests: Web Locks, or null for none. */
@@ -302,7 +302,8 @@ export function createBridge(options: BridgeOptions) {
     return starting;
   }
   /**
-   * Tells Bridge, once per start, which Bridge packages and versions this client runs: one small call per package,
+   * Tells Bridge, once per start, which Bridge packages and versions this client runs (the plugin built on auth-core, or
+   * auth-core itself when none names itself): one small call per package,
    * with the person's token, as soon as someone is signed in (at the start, or at the first sign-in), never waited for. An
    * issuer that lists no such endpoint (an older Bridge) is not called; a failed call is dropped and never an error.
    */
@@ -320,10 +321,7 @@ export function createBridge(options: BridgeOptions) {
       reported = false;
       return;
     }
-    const seen = new Set<string>();
-    for (const each of [{ name: 'auth-core', version: VERSION }, ...(options.packages ?? [])]) {
-      if (seen.has(each.name)) continue;
-      seen.add(each.name);
+    for (const each of packagesToSay(options.packages)) {
       void call(fetchFn, url, { method: 'POST', token, body: { package: each.name, version: each.version } }).catch(() => undefined);
     }
   }

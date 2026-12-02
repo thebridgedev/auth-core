@@ -4,10 +4,13 @@
 
 ### Added
 
+- **Who reads the workspace's activity, as a flag, and its filters.** `STANDARD_FLAGS.auditRead` (`bridge-audit-read`, on for those who hold `audit:read`: by default Owner and Admin) is the standard flag a plugin's Activity view shows on. `activity.list` takes `person` (what a person did and what was done to them), `from` and `to` (ISO 8601). The test issuer serves both (TBP-1098).
+- **A server says which Bridge packages it runs.** `createBridgeServer` takes `packages`, as `createBridge` does, and with the app key tells Bridge once at start which packages and versions run there, so a backend (bridge-nestjs) shows in the app's command center without anyone signing in. A failure is logged once and never stops the start (TBP-1048).
 - **`password.leaked(password)`.** Whether a new password has appeared in a public data leak, for a page to say so as it is typed: only the first five characters of its SHA-1 leave the browser, Bridge answers the leaked suffixes under them and the match is made in the browser. `true`, `false` (also on an app set to Off) or `null` when it cannot be told; it never throws. `PasswordRules.leakedPasswords` says what the app does: `off`, `warn` or `refuse` (Block).
 
 ### Changed
 
+- **auth-core is said only when an app uses it on its own.** A client that names a package built on auth-core (bridge-svelte, bridge-nestjs) says only that package, one request fewer per start; auth-core alone still says itself (TBP-1047).
 - **Leaked passwords: Off, Warn or Block.** On Warn (the default) Bridge now takes a password found in a public leak: the page says so under the field and nobody is stopped, so `acceptLeaked` is no longer needed (still accepted). Block refuses one as Refuse did; apps that chose Refuse are on Block, all others on Warn.
 
 ## [1.0.0-alpha.19] - 2026-11-30
