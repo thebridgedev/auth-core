@@ -8,6 +8,7 @@
 
 ### Changed
 
+- **The revocation list in one request, every 15 seconds.** Where Bridge serves the combined list (the issuer's metadata lists `revocation_list`), a server checking tokens asks once for every lane instead of once per lane, sends the ETag it holds, and gets "not modified" while nothing changed. The default interval is 15 seconds (was 5); a check never answers from a copy more than 20 seconds old (`freshForMs`; was 10), so access that is taken away is refused within about 20 seconds (was 10). `revocationIntervalMs` still sets the interval, and the bound is then twice it. The combined list carries a statement signed with Identity and Access's lane key; it, every lane's checkpoint and every entry are checked, and how current the copy is counts only from signed times, never from "not modified" or a cache. Against a Bridge that does not serve the combined list, each lane is asked as before. New on the puller: `listUrl`, `listSignedBy`, and `syncSoon()` (ask now, for a push from Bridge; only ever an accelerator). New in the issuer's metadata as the SDK reads it: `revocationList`.
 - **Leaked passwords: Off, Warn or Block.** On Warn (the default) Bridge now takes a password found in a public leak: the page says so under the field and nobody is stopped, so `acceptLeaked` is no longer needed (still accepted). Block refuses one as Refuse did; apps that chose Refuse are on Block, all others on Warn.
 
 ## [1.0.0-alpha.19] - 2026-11-30

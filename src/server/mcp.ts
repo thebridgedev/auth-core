@@ -349,6 +349,8 @@ export function bridgeMcpGuard(options: McpGuardOptions): McpGuard {
     const made = createRevocationPuller({
       appId: found.appId,
       lanes,
+      // Every lane in one request where the issuer serves the combined list; each lane as before where it does not.
+      ...(found.revocationList === null ? {} : { listUrl: found.revocationList }),
       keySet,
       fetch: guardedFetch,
       ...(options.maxLagMs === undefined ? {} : { maxLagMs: options.maxLagMs }),

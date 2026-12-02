@@ -51,6 +51,12 @@ export const REVOCATION_ENTRY_TYPE = 'revocation+jws';
 export const REVOCATION_CHECKPOINT_TYPE = 'revocation-checkpoint+jws';
 
 /** The one algorithm entries are signed with. */
+/**
+ * The JWS `typ` of a combined statement: one signed value for every lane of
+ * an app's list, saying how far each lane goes and as of when.
+ */
+export const REVOCATION_COMBINED_TYPE = 'revocation-combined+jws';
+
 export const REVOCATION_ALGORITHMS: readonly string[] = Object.freeze(['ES256']);
 
 export type RevocationKind =
@@ -192,6 +198,46 @@ export function parseRevocationCheckpoint(payload: unknown): RevocationCheckpoin
   if (!isWholeNumber(p.at, 0)) return null;
   if (p.floor > p.head + 1) return null;
   return Object.freeze({ v: 1, app: p.app, lane: p.lane, head: p.head, floor: p.floor, floorAt: p.floorAt, at: p.at });
+}
+
+/** What a combined statement says of one lane. */
+export interface RevocationCombinedLane {
+  readonly head: number;
+  readonly floor: number;
+  readonly floorAt: number;
+  /** Every entry of the lane written before this time (ms) is numbered `head` or below. */
+  readonly at: number;
+}
+
+/** A combined statement, once its signature has been checked. */
+export interface RevocationCombined {
+  readonly v: 1;
+  readonly app: string;
+  /** The lane whose key signed it. */
+  readonly by: string;
+  readonly lanes: Readonly<Record<string, RevocationCombinedLane>>;
+}
+
+/**
+ * Read a combined statement's payload (after its signature was verified).
+ * Returns `null` for anything this version does not read; the reader then
+ * refuses to trust the list.
+ */
+export function parseRevocationCombined(payload: unknown): RevocationCombined | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const p = payload as Record<string, unknown>;
+  if (p.v !== REVOCATION_FORMAT_VERSION) return null;
+  if (!isText(p.app) || !isText(p.by)) return null;
+  if (!p.lanes || typeof p.lanes !== 'object' || Array.isArray(p.lanes)) return null;
+  const lanes: Record<string, RevocationCombinedLane> = {};
+  for (const [lane, value] of Object.entries(p.lanes as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const l = value as Record<string, unknown>;
+    if (!isWholeNumber(l.head, 0) || !isWholeNumber(l.floor, 1) || !isWholeNumber(l.floorAt, 0) || !isWholeNumber(l.at, 0)) return null;
+    if (l.floor > l.head + 1) return null;
+    lanes[lane] = Object.freeze({ head: l.head, floor: l.floor, floorAt: l.floorAt, at: l.at });
+  }
+  return Object.freeze({ v: 1, app: p.app, by: p.by, lanes: Object.freeze(lanes) });
 }
 
 const NOT_REVOKED: RevocationVerdict = Object.freeze({ revoked: false });

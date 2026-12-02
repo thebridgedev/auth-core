@@ -32,6 +32,8 @@ export interface IssuerMetadata {
   readonly endpoints: Readonly<Partial<Record<EndpointName, string>>>;
   /** Each lane of the app's revocation list, for servers that check tokens. */
   readonly revocationLanes: Readonly<Partial<Record<RevocationLane, string>>>;
+  /** Where every lane of the revocation list is served in one answer, when the issuer lists it (`revocation_list`); null otherwise. */
+  readonly revocationList: string | null;
   /** True when the endpoints were worked out from the standard fields because the metadata lists none (see below). */
   readonly derived: boolean;
   /** The sign-in page Bridge hosts for the app, ending in `/`, when the app registered it; null otherwise. */
@@ -144,6 +146,7 @@ export function readMetadata(issuer: string, document: unknown): IssuerMetadata 
     audience: typeof audience === 'string' && audience !== '' ? audience : null,
     endpoints: Object.freeze(endpoints),
     revocationLanes: Object.freeze(lanes),
+    revocationList: listedUrl(listed['revocation_list'], 'revocation_list'),
     derived: false,
     signInPage: pageUrl(listed['sign_in_page']),
   });
@@ -181,7 +184,7 @@ function derivedMetadata(issuer: string, doc: Readonly<Record<string, unknown>>)
   for (const lane of REVOCATION_LANES) {
     lanes[lane] = at(`/v2/${lane}/apps/{appId}/revocations/${lane}`);
   }
-  return Object.freeze({ issuer, appId, audience: null, endpoints: Object.freeze(endpoints), revocationLanes: Object.freeze(lanes), derived: true, signInPage: null });
+  return Object.freeze({ issuer, appId, audience: null, endpoints: Object.freeze(endpoints), revocationLanes: Object.freeze(lanes), revocationList: null, derived: true, signInPage: null });
 }
 
 export function endpointsFrom(metadata: IssuerMetadata): Endpoints {
