@@ -1586,10 +1586,15 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
       const search = url.searchParams.get('search') ?? '';
       const limit = Number(url.searchParams.get('limit') ?? '50');
       const start = Number(url.searchParams.get('cursor') ?? '0');
+      const people = (url.searchParams.get('people') ?? '').split(',').filter((each) => each !== '');
+      const from = url.searchParams.get('from');
+      const to = url.searchParams.get('to');
       const matching = [...activity]
         .reverse()
         .filter((each) => (whole ? each.workspaceId === session.workspace : each.userId === person.id))
-        .filter((each) => search === '' || each.type.startsWith(search) || each.userId === search || each.workspaceId === search || each.data['email'] === search);
+        .filter((each) => search === '' || each.type.startsWith(search) || each.userId === search || each.workspaceId === search || each.data['email'] === search)
+        .filter((each) => people.length === 0 || (each.userId !== null && people.includes(each.userId)) || (each.actor?.id != null && people.includes(each.actor.id)))
+        .filter((each) => (from === null || Date.parse(each.time) >= Date.parse(from)) && (to === null || Date.parse(each.time) <= Date.parse(to)));
       const page = matching.slice(start, start + limit);
       return json(200, { events: page, next: start + limit < matching.length ? String(start + limit) : null, scope: whole ? 'workspace' : 'own' });
     }

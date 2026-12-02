@@ -98,6 +98,18 @@ describe('activity: the audit log the person may read', () => {
     expect(fake.requests.some((each) => each.path === `/v2/events-and-logs/audit?limit=1&search=identity.&cursor=${first.next!}`)).toBe(true);
   });
 
+  it('keeps one person and a time span when asked (TBP-1098)', async () => {
+    const { client, fake, alice, bob } = await aliceClient();
+    fake.addActivity({ type: 'identity.signed_in', userId: bob.id, workspaceId: 'ws-acme', at: '2026-11-26T10:00:00.000Z' });
+    fake.addActivity({ type: 'identity.signed_in', userId: alice.id, workspaceId: 'ws-acme', at: '2026-11-27T10:00:00.000Z' });
+    fake.addActivity({ type: 'identity.signed_out', userId: bob.id, workspaceId: 'ws-acme', at: '2026-11-28T10:00:00.000Z' });
+    const bobs = await client.activity.list({ person: bob.id });
+    expect(bobs.events.map((each) => each.type)).toEqual(['identity.signed_out', 'identity.signed_in']);
+    const span = await client.activity.list({ person: bob.id, from: '2026-11-27T00:00:00.000Z', to: '2026-11-28T23:59:59.999Z' });
+    expect(span.events.map((each) => each.type)).toEqual(['identity.signed_out']);
+    expect(fake.requests.some((each) => each.path === `/v2/events-and-logs/audit?people=${bob.id}&from=2026-11-27T00%3A00%3A00.000Z&to=2026-11-28T23%3A59%3A59.999Z`)).toBe(true);
+  });
+
   it('answers signed-out while nobody is signed in', async () => {
     const { fake } = issuerWithPeople();
     await expect(clientOn(fake).activity.list()).rejects.toMatchObject({ kind: 'signed-out' });

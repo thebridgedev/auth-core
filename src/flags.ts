@@ -54,6 +54,8 @@ export const STANDARD_FLAGS = Object.freeze({
   teamManage: 'bridge-team-manage',
   /** The app is active for this workspace: off means show the paywall. */
   appActive: 'bridge-app-active',
+  /** May read the workspace's activity (its audit log): by default Owner and Admin, who hold `audit:read`. */
+  auditRead: 'bridge-audit-read',
 });
 
 export interface FlagsDeps {

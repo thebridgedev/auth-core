@@ -280,9 +280,12 @@ export function createAccounts(deps: AccountsDeps) {
        * The audit log the person may read, newest first: their workspace's when their role lets them (by default Owner
        * and Admin), else their own activity. `scope` says which; Bridge decides it on every call. `search` is the start
        * of an event type, a whole email address, or a whole person or workspace id; `cursor` is the page before's `next`.
+       * `person` (a person's id) keeps what they did and what was done to them; `from` and `to` (ISO 8601) keep that time.
        */
-      list: (options: { readonly limit?: number; readonly search?: string; readonly cursor?: string } = {}) =>
-        send<ActivityPage>(ROUTES.activity, { query: { limit: options.limit === undefined ? undefined : String(options.limit), search: options.search, cursor: options.cursor } }),
+      list: (options: { readonly limit?: number; readonly search?: string; readonly cursor?: string; readonly person?: string; readonly from?: string; readonly to?: string } = {}) =>
+        send<ActivityPage>(ROUTES.activity, {
+          query: { limit: options.limit === undefined ? undefined : String(options.limit), search: options.search, cursor: options.cursor, people: options.person, from: options.from, to: options.to },
+        }),
     },
 
     sessions: {
