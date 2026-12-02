@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`password.leaked(password)`.** Whether a new password has appeared in a public data leak, for a page to say so as it is typed: only the first five characters of its SHA-1 leave the browser, Bridge answers the leaked suffixes under them and the match is made in the browser. `true`, `false` (also on an app set to Off) or `null` when it cannot be told; it never throws. `PasswordRules.leakedPasswords` says what the app does: `off`, `warn` or `refuse` (Block).
+
+### Changed
+
+- **Leaked passwords: Off, Warn or Block.** On Warn (the default) Bridge now takes a password found in a public leak: the page says so under the field and nobody is stopped, so `acceptLeaked` is no longer needed (still accepted). Block refuses one as Refuse did; apps that chose Refuse are on Block, all others on Warn.
+
 ## [1.0.0-alpha.19] - 2026-11-30
 
 ### Fixed

@@ -519,6 +519,12 @@ export interface PasswordRules {
   readonly blockCommon?: boolean;
   /** A password may not contain the app's name: Bridge checks it. */
   readonly blockAppName?: boolean;
+  /**
+   * What a password found in a public data leak does: `off`, nothing; `warn`, a page says so under the field and
+   * nobody is stopped; `refuse` (Block), the person must choose another. A page checks a new password with `password.leaked`.
+   * Absent from an older Bridge.
+   */
+  readonly leakedPasswords?: 'off' | 'warn' | 'refuse';
 }
 
 /** An email link Bridge sent, as it lands on the app's page: `#bridge=<kind>&token=<token>`. */
@@ -1259,6 +1265,25 @@ export function createSignIn(deps: SignInDeps) {
     },
 
     password: {
+      /**
+       * Whether a new password has appeared in a public data leak, for a page to say so as it is typed. Only the
+       * first five characters of the password's SHA-1 leave the browser (k-anonymity); Bridge answers the leaked suffixes
+       * under them and the match is made here. `null` when it cannot be told (the list unreachable, no Web Crypto); `false`
+       * on an app set to Off. Never throws.
+       */
+      async leaked(password: string): Promise<boolean | null> {
+        const subtle = globalThis.crypto?.subtle;
+        if (password === '' || subtle === undefined) return null;
+        try {
+          const digest = new Uint8Array(await subtle.digest('SHA-1', new TextEncoder().encode(password.normalize('NFKC'))));
+          const hash = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
+          const answer = await post(ROUTES.passwordLeakRange, { prefix: hash.slice(0, 5) });
+          const suffixes = (answer as { suffixes?: unknown } | undefined)?.suffixes;
+          return Array.isArray(suffixes) ? suffixes.includes(hash.slice(5)) : null;
+        } catch {
+          return null;
+        }
+      },
       /**
        * Sends a reset link when the address has an account. The answer is the same either way. On an app set to codes
        * it answers the code step instead: the right code gives the token for `set`, and a code reset never

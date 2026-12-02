@@ -154,6 +154,8 @@ export const ROUTES = {
   signUpVerify: route('POST', 'sign_up_verify'),
   passwordForgot: route('POST', 'password_forgot'),
   passwordSet: route('POST', 'password'),
+  // A new password as it is typed: the leaked suffixes under its SHA-1's first five characters.
+  passwordLeakRange: route('POST', 'password', '/leak-range'),
   signInOptions: route('GET', 'sign_in_options'),
   signInRequest: route('POST', 'sign_in_requests'),
   magicLink: route('POST', 'magic_link'),

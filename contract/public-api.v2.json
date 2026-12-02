@@ -47,6 +47,12 @@
       "PUT /v2/identity-access/sign-in-settings/providers/{provider}"
     ]
   },
+  "alsoFromFixesRound1": {
+    "commit": "bridge-server integration/fixes-round1 (leaked passwords Off, Warn or Block)",
+    "endpoints": [
+      "POST /v2/identity-access/apps/{appId}/password/leak-range"
+    ]
+  },
   "alsoFromSignInMethods": {
     "commit": "7ec3cb63ae92de0218c1b6c09c15822156406a78",
     "note": "bridge-server integration/batch-signin-methods (M42, TBP-989/991 gauge holds), merged in integration/stage-bundle"
@@ -4163,6 +4169,15 @@
       "fields": [
         "code",
         "flow"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/v2/identity-access/apps/{appId}/password/leak-range",
+      "public": true,
+      "callers": [],
+      "fields": [
+        "prefix"
       ]
     },
     {
