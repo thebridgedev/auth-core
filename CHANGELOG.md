@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.0.0-alpha.20] - 2026-12-03
+
 ### Added
 
 - **Who reads the workspace's activity, as a flag, and its filters.** `STANDARD_FLAGS.auditRead` (`bridge-audit-read`, on for those who hold `audit:read`: by default Owner and Admin) is the standard flag a plugin's Activity view shows on. `activity.list` takes `person` (what a person did and what was done to them), `from` and `to` (ISO 8601). The test issuer serves both (TBP-1098).
