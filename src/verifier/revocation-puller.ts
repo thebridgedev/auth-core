@@ -24,14 +24,24 @@ import type { RevocationCheck, RevocationVerdict } from './revocation.js';
  * names within seconds.
  *
  * The puller keeps a copy in memory and, every few seconds while tokens are
- * being checked, fetches only the entries it has not seen yet. While nothing
+ * being checked, asks for what changed: one request for every lane where
+ * Bridge serves the combined list (`listUrl`), answered "not modified" while
+ * nothing changed, and otherwise one request per lane. While nothing
  * is checked it fetches once a minute, so an idle server costs Bridge almost
  * nothing; the first check after a quiet spell fetches before it decides. It checks every entry's signature against the
  * app's published keys and never accepts an unsigned or altered one. Each
- * page of the list carries a checkpoint signed with the lane's key, saying
- * how far the lane goes and when; how far behind the copy is counts from that
- * signed time, so a cached, withheld or replayed page cannot make a stale
- * copy look current.
+ * lane comes with a checkpoint signed with that lane's own key, saying
+ * how far the lane goes and when; how far behind the copy is counts, lane by
+ * lane, from that signed time and from nothing else, so a cached, withheld or
+ * replayed answer cannot make a stale copy look current. The combined list
+ * adds nothing the puller trusts: it is the lanes' own pages in one answer,
+ * its ETag is only a way to ask "anything new?", and "not modified" never
+ * moves a signed time on. Whoever serves it can hold a lane back, never make
+ * it look newer than its own writer signed. In the combined list a writer
+ * signs an unchanged lane again about once a minute; when that leaves a lane
+ * further behind than a check allows, the puller asks that lane's own route,
+ * as it did before there was a combined list, before it refuses. A push from
+ * Bridge (`syncSoon`) only makes the puller ask sooner.
  *
  * It fails closed: until its copy has loaded every lane, while any lane is
  * out of step (a gap in the numbering, an entry or checkpoint that fails its
@@ -61,6 +71,15 @@ export interface RevocationPullerOptions {
    * parameters `v`, `after` and `limit` to each URL.
    */
   lanes: Readonly<Record<string, string>>;
+  /**
+   * Where every lane is served in one answer (the issuer's metadata lists it
+   * as `revocation_list`). With it the puller asks once per fetch for all
+   * lanes, sending the ETag it holds. Each lane in the answer is checked as
+   * a page of that lane, against the lane's own key. It falls back to asking
+   * each lane (`lanes`) while Bridge does not serve it there (404), and asks
+   * a lane's own route whenever the combined list leaves that lane behind.
+   */
+  listUrl?: string;
   /** Where the app's public keys are published (a JSON Web Key Set URL), including the lanes' keys. */
   jwksUrl?: string;
   /** The published keys themselves, instead of `jwksUrl`. */
@@ -72,9 +91,10 @@ export interface RevocationPullerOptions {
   keySet?: KeySet;
   /**
    * How often to fetch new entries while tokens are being checked. Every
-   * fetch asks each lane once, and each counts against Bridge's limit of
-   * requests per network address, so a shorter interval costs every server
-   * copy behind the same address. @default 5000
+   * fetch is one request with `listUrl`, or one per lane without, and each
+   * counts against Bridge's limit of requests per network address, so a
+   * shorter interval costs every server copy behind the same address.
+   * @default 5000
    */
   intervalMs?: number;
   /**
@@ -95,8 +115,9 @@ export interface RevocationPullerOptions {
    * trusted without fetching again. A check on an older copy fetches first
    * and decides after, so a process that was frozen, an idle puller, or a
    * puller without `start()`, never answers from what it knew before. This
-   * is the bound on how long a revocation can take to reach a check while
-   * the list answers: 10 seconds by default.
+   * is the bound on how long a revocation Bridge serves can take to reach a
+   * check: 10 seconds by default. Where the combined list is used, add the
+   * time a change takes to reach it at Bridge (see the README).
    * @default twice `intervalMs`
    */
   freshForMs?: number;
@@ -182,15 +203,27 @@ export interface RevocationPuller {
    * while not. Without it, checks still fetch when the copy is behind.
    */
   start(): RevocationPuller;
+  /**
+   * Fetch soon, because something says the list changed: a push from Bridge
+   * over a live connection, for example. Only ever an accelerator: it makes
+   * the puller ask Bridge now (past any shared cache), and what comes back is
+   * checked exactly like any other fetch. At most one fetch a second; never
+   * rejects.
+   */
+  syncSoon(): Promise<void>;
   /** Stop fetching on a timer. */
   stop(): void;
   status(): RevocationListStatus;
 }
 
 // Every 2 seconds on 4 lanes was 120 requests a minute per server copy, idle or not, all counted against Bridge's
-// 600-a-minute limit per address. Now 48 a minute while checked and 4 a minute while idle; a check still never answers
-// from a copy more than `freshForMs` (10 s) old.
+// 600-a-minute limit per address. Now 48 a minute while checked and 4 a minute while idle, and 12 and 1 where the
+// combined list is served (one request for all lanes, answered from a file); a check still never answers from a copy
+// more than `freshForMs` (10 s) old.
 const DEFAULT_INTERVAL_MS = 5000;
+// How long the puller asks each lane after Bridge said it serves no combined list, before it tries the list again.
+const LIST_RETRY_MS = 5 * 60 * 1000;
+const SOON_MIN_GAP_MS = 1000;
 const DEFAULT_IDLE_AFTER_MS = 60_000;
 const DEFAULT_IDLE_INTERVAL_MS = 60_000;
 const DEFAULT_MAX_LAG_MS = 5 * 60 * 1000;
@@ -298,6 +331,10 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
   const appId = options.appId;
   const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
   const freshForMs = options.freshForMs ?? 2 * intervalMs;
+  if (options.listUrl !== undefined && !isText(options.listUrl)) {
+    throw new TypeError('createRevocationPuller: `listUrl` must be a URL.');
+  }
+  const listUrl = options.listUrl;
   const idleAfterMs = options.idleAfterMs ?? DEFAULT_IDLE_AFTER_MS;
   const idleIntervalMs = Math.max(intervalMs, options.idleIntervalMs ?? DEFAULT_IDLE_INTERVAL_MS);
   const maxLagMs = options.maxLagMs ?? DEFAULT_MAX_LAG_MS;
@@ -499,25 +536,254 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
     }
   }
 
+  // ---- the combined list: every lane in one answer -------------------------
+
+  // The ETag of the last combined list that was applied in full, to ask "anything new?" with. Transport only.
+  let listEtag: string | null = null;
+  let listOffUntil = -Infinity;
+  let pastCache = false;
+  // Set once a runtime refused the `cache` option of fetch: the list is then asked for without it.
+  let cacheOptionRefused = false;
+
+  /** An entry's number as its payload states it, unchecked: only to skip entries this copy already holds. */
+  function statedSeq(jws: unknown): number | null {
+    if (typeof jws !== 'string') return null;
+    try {
+      const part = (jws.split('.')[1] ?? '').replace(/-/g, '+').replace(/_/g, '/');
+      const seq = (JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(part), (c) => c.charCodeAt(0)))) as { seq?: unknown }).seq;
+      return typeof seq === 'number' && Number.isSafeInteger(seq) ? seq : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * One lane out of a combined list: a page of that lane, checked exactly as
+   * a fetch of the lane alone. The checkpoint must be signed with the lane's
+   * own key, and it alone says how far the lane goes and as of when; every
+   * new entry is checked against the same key. Nothing else in the answer is
+   * trusted. Returns 'done' when the copy holds everything the checkpoint
+   * says the lane has, 'older' when the page is older than the copy (the
+   * lane's own route is asked instead), and 'failed' otherwise.
+   */
+  async function applyLane(state: LaneState, given: unknown, startedAt: number): Promise<'done' | 'older' | 'failed'> {
+    const page = given as { checkpoint?: unknown; entries?: unknown } | null;
+    if (!page || typeof page !== 'object' || !Array.isArray(page.entries)) {
+      fail(state, 'the list answered in a shape this version does not read');
+      return 'failed';
+    }
+    const checkpoint = await readCheckpoint(page.checkpoint, state.lane);
+    if (checkpoint === null) {
+      state.error = "the app's published keys could not be loaded";
+      return 'failed';
+    }
+    if (typeof checkpoint === 'string') {
+      fail(state, checkpoint);
+      return 'failed';
+    }
+    // A page older than this copy (from a shared cache, or a copy of Bridge a moment behind) is left alone:
+    // the copy keeps what it has, nothing moves on, and the lane's own route is asked in the same fetch.
+    if (checkpoint.head < state.seq) {
+      state.error = 'the list answered with an older copy than this one';
+      return 'older';
+    }
+    state.error = null;
+    state.floor = checkpoint.floor;
+    if (checkpoint.floor > state.seq + 1) {
+      // As in a fetch of the lane alone: the list no longer keeps entries this copy has not seen.
+      if (state.loaded) fail(state, 'the copy fell below the oldest entry the list keeps and is reloading from there');
+      state.horizon = Math.max(state.horizon, checkpoint.floorAt);
+      state.seq = checkpoint.floor - 1;
+    }
+    for (const jws of page.entries as unknown[]) {
+      // The list carries every entry still kept: those this copy holds were checked when it took them.
+      const stated = statedSeq(jws);
+      if (stated !== null && stated <= state.seq) continue;
+      const entry = await readEntry(jws, state.lane);
+      if (entry === null) {
+        state.error = "the app's published keys could not be loaded";
+        return 'failed';
+      }
+      if (typeof entry === 'string') {
+        fail(state, entry);
+        return 'failed';
+      }
+      if (entry.seq !== state.seq + 1) {
+        fail(state, `the numbering has a gap after entry ${state.seq}`);
+        return 'failed';
+      }
+      index.add(entry);
+      state.seq = entry.seq;
+      try {
+        options.onEntry?.(entry);
+      } catch {
+        log('A revocation entry listener threw', { lane: state.lane, seq: entry.seq });
+      }
+    }
+    state.head = Math.max(checkpoint.head, state.seq);
+    if (state.seq !== checkpoint.head) {
+      fail(state, state.seq < checkpoint.head ? 'the list says it has entries it did not send' : 'the list sent entries past its checkpoint');
+      return 'failed';
+    }
+    // Complete as of the earlier of when this fetch was sent and when the lane's own writer signed the
+    // checkpoint; a replayed checkpoint never moves it back, and nothing but this signature moves it on.
+    const vouched = Math.min(startedAt, checkpoint.at);
+    state.knownAt = state.knownAt === null ? vouched : Math.max(state.knownAt, vouched);
+    state.syncedAt = startedAt;
+    state.loaded = true;
+    state.problem = null;
+    return 'done';
+  }
+
+  /** The combined list, never from a cache of the runtime's own: a replayed answer is a stale copy. */
+  async function askList(url: string, asked: Record<string, string>): Promise<Response> {
+    if (!cacheOptionRefused) {
+      try {
+        return await fetchImpl(url, { headers: asked, cache: 'no-store', signal: timeoutSignal(timeoutMs) });
+      } catch (error) {
+        // A runtime that does not take the option says so by name; anything else is the list not answering.
+        if (!(error instanceof Error) || !/\bcache\b/i.test(error.message)) throw error;
+        cacheOptionRefused = true;
+      }
+    }
+    return fetchImpl(url, { headers: asked, signal: timeoutSignal(timeoutMs) });
+  }
+
+  /**
+   * Every lane from the combined list, in one request. Returns the lanes to
+   * ask by their own routes in the same fetch: all of them when Bridge serves
+   * no combined list there, and those the list held an older page of.
+   */
+  async function syncCombined(url: string): Promise<LaneState[]> {
+    const startedAt = clock();
+    const settled = lanes.every((state) => state.loaded && state.problem === null && state.error === null);
+    const sent = settled ? listEtag : null;
+    const asked: Record<string, string> = { ...headers };
+    // The combined list may come from a shared cache, 5 seconds old at most; after a push it is asked for past it.
+    if (pastCache) asked['Cache-Control'] = 'no-cache';
+    else delete asked['Cache-Control'];
+    pastCache = false;
+    if (sent !== null) asked['If-None-Match'] = sent;
+    const failed = (message: string): LaneState[] => {
+      for (const state of lanes) state.error = message;
+      return [];
+    };
+
+    let body: unknown;
+    let etag: string | null = null;
+    try {
+      const response = await askList(url, asked);
+      if (response.status === 404 || response.status === 405 || response.status === 501) {
+        listOffUntil = clock() + LIST_RETRY_MS;
+        listEtag = null;
+        log('Bridge serves no combined revocation list here; asking each lane', { status: response.status });
+        return lanes;
+      }
+      if (response.status === 304) {
+        // "Not modified" is only an answer to the ETag this fetch sent, and it proves nothing about time:
+        // each lane stays exactly as complete, as of exactly when, as the signed checkpoint it holds said.
+        if (sent === null) return failed('the list answered "not modified" to a request that named no copy');
+        for (const state of lanes) {
+          state.error = null;
+          state.syncedAt = startedAt;
+        }
+        return [];
+      }
+      if (!response.ok) throw new Error(`the list answered ${response.status}`);
+      etag = response.headers.get('etag');
+      body = await response.json();
+    } catch (error) {
+      return failed(error instanceof Error && error.message ? error.message : 'the list did not answer');
+    }
+
+    const refuse = (problem: string): LaneState[] => {
+      listEtag = null;
+      for (const state of lanes) fail(state, problem);
+      return [];
+    };
+    const b = body as Record<string, unknown> | null;
+    if (!b || typeof b !== 'object' || !b.lanes || typeof b.lanes !== 'object' || Array.isArray(b.lanes)) {
+      return refuse('the list answered in a shape this version does not read');
+    }
+    if (b.v !== REVOCATION_FORMAT_VERSION) return refuse('the list answered in another format version');
+    if (b.app !== appId) return refuse('the list answered for another app');
+
+    let complete = true;
+    const older: LaneState[] = [];
+    for (const state of lanes) {
+      const done = await applyLane(state, (b.lanes as Record<string, unknown>)[state.lane], startedAt).catch(() => {
+        fail(state, 'the list could not be read');
+        return 'failed' as const;
+      });
+      if (done === 'older') older.push(state);
+      complete = complete && done === 'done';
+    }
+    listEtag = complete && isText(etag) ? etag : null;
+    return older;
+  }
+
   // ---- syncing every lane -------------------------------------------------
 
   let inFlight: Promise<void> | null = null;
   let inFlightStartedAt = -Infinity;
   let lastAttemptAt = -Infinity;
   let lastFailureAt = -Infinity;
+  let lastOwnRoutesAt = -Infinity;
+
+  const eachLane = (which: readonly LaneState[]): Promise<unknown> => Promise.all(which.map((state) => syncLane(state).catch(() => undefined)));
+
+  /** One fetch at a time: every caller meanwhile joins it. */
+  function begin(work: () => Promise<unknown>): Promise<void> {
+    inFlightStartedAt = clock();
+    const started = work()
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .finally(() => {
+        inFlight = null;
+        lastAttemptAt = clock();
+        if (lanes.some((state) => state.error !== null || state.problem !== null)) lastFailureAt = lastAttemptAt;
+      });
+    inFlight = started;
+    return started;
+  }
+
+  const listInUse = (now: number): boolean => listUrl !== undefined && now >= listOffUntil;
 
   function sync(): Promise<void> {
-    if (!inFlight) {
-      inFlightStartedAt = clock();
-      inFlight = Promise.all(lanes.map((state) => syncLane(state).catch(() => undefined)))
-        .then(() => undefined)
-        .finally(() => {
-          inFlight = null;
-          lastAttemptAt = clock();
-          if (lanes.some((state) => state.error !== null || state.problem !== null)) lastFailureAt = lastAttemptAt;
-        });
+    if (inFlight) return inFlight;
+    const url = listUrl;
+    return begin(() =>
+      url !== undefined && listInUse(clock())
+        ? syncCombined(url)
+            .catch((): LaneState[] => [])
+            .then((own) => (own.length === 0 ? undefined : eachLane(own)))
+        : eachLane(lanes),
+    );
+  }
+
+  /**
+   * Asks the lanes that are more than `limitMs` behind by their own routes,
+   * as before there was a combined list: each answers with a checkpoint its
+   * writer signs then. For a check that is about to refuse only because the
+   * combined list's checkpoints, signed about once a minute, are older than
+   * it allows. At most once per interval (5 seconds at most), after any fetch
+   * under way.
+   */
+  async function syncOwnRoutes(limitMs: number): Promise<void> {
+    const every = Math.min(intervalMs, limitMs);
+    if (clock() - lastOwnRoutesAt < every) {
+      if (inFlight) await inFlight;
+      return;
     }
-    return inFlight;
+    lastOwnRoutesAt = clock();
+    if (inFlight) await inFlight;
+    const now = clock();
+    const behind = lanes.filter((state) => state.problem === null && (state.knownAt === null || now - state.knownAt > limitMs));
+    if (behind.length === 0) return;
+    if (inFlight) return inFlight;
+    return begin(() => eachLane(behind));
   }
 
   /** Wait for a sync that was sent at or after `since`: join one, or start one once an older one ends. */
@@ -578,6 +844,9 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
       if (broken() || lagAt(now) > limitMs) {
         // About to refuse: catch up first, but never ask the list more than once per interval.
         if (inFlight || now - lastAttemptAt >= Math.min(intervalMs, limitMs)) await syncSentSince(now - refreshAfterMs);
+        // Still too far behind though the combined list answered, or did not: its checkpoints are signed about
+        // once a minute, the lanes' own routes sign theirs as they answer. Ask those before refusing.
+        if (listInUse(clock()) && !broken() && lagAt(clock()) > limitMs) await syncOwnRoutes(limitMs);
       } else if (now - syncedAt() > refreshAfterMs && !listFailing(now)) {
         // Not refreshed lately, though nothing says the list is down: a process
         // that was frozen, or a puller without a timer. Refresh before deciding.
@@ -645,10 +914,19 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
     }
   }
 
+  let lastSoonAt = -Infinity;
+
   const puller: RevocationPuller = {
     check: checkWithin(maxLagMs),
     checkWithin,
     sync,
+    syncSoon() {
+      const now = clock();
+      if (now - lastSoonAt < SOON_MIN_GAP_MS) return inFlight ?? Promise.resolve();
+      lastSoonAt = now;
+      pastCache = true;
+      return syncSentSince(now);
+    },
     start() {
       if (running) return puller;
       running = true;
