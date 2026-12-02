@@ -46,7 +46,14 @@ export type SignedOutReason =
    * workspace or suspended. Ask them to sign in again; they can pick another
    * workspace then.
    */
-  | 'access-removed';
+  | 'access-removed'
+  /**
+   * Bridge refused to renew the session because the workspace now asks for a
+   * second step this session did not give (the app or the workspace turned the
+   * requirement on). Ask them to sign in again: the sign-in asks for the second
+   * step, or to set one up.
+   */
+  | 'second-step-required';
 
 export type SessionState =
   | { readonly status: 'loading' }
@@ -299,7 +306,8 @@ export class Session {
         // The person may no longer enter this workspace (removed, suspended across the app, or it now asks for a step this SDK lacks):
         // renewing will never work, so end the session cleanly instead of retrying.
         await this.revokeQuietly(stored.refreshToken);
-        this.endLocally('access-removed', true);
+        // Said as what it is when the missing step is the second step, so the sign-in page asks for it, not "access changed".
+        this.endLocally(isBridgeError(error, 'unsupported-step') && error.step === 'second_step' ? 'second-step-required' : 'access-removed', true);
         throw new BridgeError('signed-out', 'Bridge refused to renew the session: access was removed.', { status: 403, code: error.code });
       }
       if (!isBridgeError(error, 'signed-out')) throw error;
