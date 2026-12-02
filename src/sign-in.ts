@@ -1148,9 +1148,12 @@ export function createSignIn(deps: SignInDeps) {
        * with `invalid` (`no_account`): sign up instead. Facebook gives an
        * address without saying it confirmed it: a sign-up through it answers
        * the step `verify_email` (Bridge emailed its own link; an address that
-       * already has an account gets the same answer and is never linked).
+       * already has an account gets the same answer and is never linked). On an
+       * app set to codes, the code step instead (`next: 'verify_code'`): the
+       * emailed code is typed on this page, then the sign-up goes on as any
+       * other provider's.
        */
-      async finish(answer: SocialReturn): Promise<SignInStep> {
+      async finish(answer: SocialReturn): Promise<SignInStep | SignUpCodeStep> {
         if ('error' in answer) throw new BridgeError(answer.error === 'access_denied' ? 'cancelled' : 'unavailable', answer.error === 'access_denied' ? 'The sign-in was cancelled at the provider.' : 'The provider did not confirm the sign-in. Try again.', { code: answer.error, ...(answer.error === 'provider_error' && answer.reason !== undefined ? { reason: answer.reason } : {}) });
         const started = await readJson<{ provider?: unknown }>(deps.signUpStorage, socialKey);
         const verifier = await waitingVerifier(socialKey);
@@ -1174,6 +1177,13 @@ export function createSignIn(deps: SignInDeps) {
           const link = (reply as Record<string, unknown>)['link'];
           if (typeof link === 'string' && link !== '') await deps.signUpStorage.set(linkKey, JSON.stringify({ link, verifier, expiresAt: Date.now() + SOCIAL_KEEP_MS } satisfies PendingLink));
           return { done: false, next: 'verify_email', email: typeof reply.email === 'string' ? reply.email : '' };
+        }
+        // An address the provider did not confirm, on an app set to codes: the code Bridge emailed is typed here, on the
+        // device that started (its verifier); the provider is linked as the sign-up finishes. The link handle waits as above.
+        if (reply?.next === 'verify_code') {
+          const link = (reply as Record<string, unknown>)['link'];
+          if (typeof link === 'string' && link !== '') await deps.signUpStorage.set(linkKey, JSON.stringify({ link, verifier, expiresAt: Date.now() + SOCIAL_KEEP_MS } satisfies PendingLink));
+          return signUpCodeStep(reply as CodeAnswer, verifier);
         }
         // On a sign-in request the code is the other app's, and goes to its return.
         if (typeof reply?.redirect_uri === 'string') return signInSteps(reply, '');

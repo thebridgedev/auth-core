@@ -986,6 +986,14 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
           const holder = [...people.values()].find((each) => each.email === said.email) ?? null;
           const link = secret();
           waitingLinks.set(link, { person: holder?.id ?? null, provider: state.provider, challenge: state.challenge, used: false });
+          // An app set to codes: Bridge's own code instead of its link, typed on the page the provider came back to. The
+          // provider proved nothing, so no password is asked after it (the sign-up's password stands in, as the provider's own way in).
+          if (emailConfirmation === 'code') {
+            if (holder === null && state.intent !== 'sign-up') return oauth(400, 'no_account', { error_description: 'There is no account for this address yet. Sign up first.' });
+            if (holder !== null) sentLinks.push({ to: said.email, purpose: 'account-exists', token: '' });
+            const screen = codeScreen('sign-up', said.email, state.challenge, holder === null, state.request, holder === null ? { password: secret(), firstName: null, lastName: null, workspace: null } : undefined);
+            return json(202, { ...((await screen.json()) as Record<string, unknown>), email: said.email, link }, { 'cache-control': 'no-store' });
+          }
           if (holder !== null) {
             sentLinks.push({ to: said.email, purpose: 'account-exists', token: '' });
             return json(202, { next: 'verify_email', email: said.email, link });

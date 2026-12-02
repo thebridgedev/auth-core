@@ -74,6 +74,21 @@ describe('social sign-in', () => {
     expect(fake.lastLink('alice@acme.test', 'verify-sign-up')).toBeNull();
   });
 
+  it('on an app set to codes, a provider that does not confirm the address (Microsoft) answers the code step: the emailed code, typed on this device, finishes the sign-up', async () => {
+    const { fake } = issuerWithPeople({ social: ['azure'], emailConfirmation: 'code' });
+    const storage = memoryStorage();
+    const client = clientOn(fake, { storage });
+    const url = await client.social.start('azure', { returnPage: PAGE, intent: 'sign-up' });
+    const step = await client.social.finish(readSocialReturn(fake.socialReturn(url, { email: 'paul@outlook.test', unconfirmed: true }))!);
+    expect(step).toMatchObject({ done: false, next: 'verify_code', email: 'paul@outlook.test' });
+    if (step.done || step.next !== 'verify_code') throw new Error('the code step');
+    expect(fake.lastLink('paul@outlook.test', 'verify-sign-up')).toBeNull();
+    const code = fake.lastCode('paul@outlook.test')!;
+    // The code, typed on the device that started, makes the account and signs in.
+    await expect(step.verify(code)).resolves.toMatchObject({ done: true });
+    expect(client.session.get()).toMatchObject({ status: 'signed-in', user: { email: 'paul@outlook.test' } });
+  });
+
   it('takes the provider\'s answer from the address and clears it, and only a social one', () => {
     const replaced: string[] = [];
     const win = (hash: string): EmailLinkWindow => ({ location: { hash, pathname: '/auth', search: '?x=1' }, history: { state: null, replaceState: (_d, _u, url) => void replaced.push(String(url)) } });
