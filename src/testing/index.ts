@@ -1571,6 +1571,17 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
       }
       return json(200, { id: person.id, email: person.email, firstName: person.firstName, lastName: person.lastName, phoneNumber: person.phoneNumber ?? null, language: person.language ?? null, ...(person.customFields === undefined ? {} : { customFields: profileFieldsOf(person.customFields) }) });
     }
+    if (path.startsWith('/v2/accounts/me/memberships/') && method === 'DELETE') {
+      // As Bridge: only the workspace the token is for; its only Owner is refused.
+      const named = decodeURIComponent(path.slice('/v2/accounts/me/memberships/'.length));
+      if (session.workspace === null || named !== session.workspace) return problem(403, 'forbidden', 'You can remove your user only from the workspace you are signed in to.');
+      const here = person.workspaces.find((each) => each.id === named);
+      if (here === undefined) return problem(404, 'not-found', 'Not found.');
+      const owners = [...people.values()].filter((each) => each.workspaces.some((w) => w.id === named && w.role === 'OWNER'));
+      if (here.role === 'OWNER' && owners.length === 1) return problem(409, 'always-an-owner', `You are the only Owner of ${here.name}. Make someone else Owner first, then remove your user.`);
+      person.workspaces.splice(person.workspaces.indexOf(here), 1);
+      return json(200, { removed: true, workspace: named, member: `mem-${person.id}` });
+    }
     if (path === '/v2/accounts/workspaces' && method === 'POST') {
       const made = { id: id('ws'), name: String(body['name'] ?? ''), role: 'OWNER' };
       person.workspaces.push(made);

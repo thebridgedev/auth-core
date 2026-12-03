@@ -36,6 +36,19 @@ describe('accounts: the person, workspaces and the team, over REST', () => {
     expect(client.session.get()).toMatchObject({ status: 'signed-in', workspace: { id: 'ws-acme' } });
   });
 
+  it('removes the person\'s own user from the workspace they are signed in to, then signs out; the only Owner is refused (TBP-1148)', async () => {
+    const { fake } = issuerWithPeople();
+    const client = clientOn(fake);
+    await client.signIn.start({ email: 'bob@acme.test', password: PASSWORD, workspace: 'ws-acme' });
+    await expect(client.workspaces.leave('ws-globex')).rejects.toMatchObject({ kind: 'forbidden' });
+    expect(client.session.get()).toMatchObject({ status: 'signed-in' });
+    await expect(client.workspaces.leave('ws-acme')).resolves.toMatchObject({ removed: true, workspace: 'ws-acme' });
+    expect(fake.requests.some((request) => request.method === 'DELETE' && request.path === '/v2/accounts/me/memberships/ws-acme')).toBe(true);
+    expect(client.session.get()).toMatchObject({ status: 'signed-out' });
+    const { client: alice } = await aliceClient();
+    await expect(alice.workspaces.leave('ws-acme')).rejects.toMatchObject({ kind: 'conflict', status: 409 });
+  });
+
   it('creates a workspace', async () => {
     const { client } = await aliceClient();
     await expect(client.workspaces.create({ name: 'New Co' })).resolves.toMatchObject({ name: 'New Co' });

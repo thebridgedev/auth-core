@@ -256,6 +256,8 @@ export const ROUTES = {
   signUpFields: route('GET', 'accounts', '/apps/{appId}/custom-fields'),
   meUpdate: route('PATCH', 'accounts', '/me'),
   meDelete: route('DELETE', 'accounts', '/me'),
+  // The person removes their own user from the workspace they are signed in to.
+  workspaceLeave: route('DELETE', 'accounts', '/me/memberships/{workspaceId}'),
   workspaces: route('GET', 'accounts', '/workspaces'),
   workspaceCreate: route('POST', 'accounts', '/workspaces'),
   workspace: route('GET', 'accounts', '/workspace'),
