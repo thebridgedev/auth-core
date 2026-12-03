@@ -215,6 +215,8 @@ export interface PasskeyDeps {
   readonly proofOf: (pkce: { readonly challenge: string }) => Readonly<Record<string, string>>;
   /** A provider link waiting on this device, sent with the sign-in step on a request (see sign-in.ts). */
   readonly linkFields?: () => Promise<Readonly<Record<string, string>>>;
+  /** This device's remembered secret for the second step, as `{ device }`, or nothing: sent with the sign-in as a password sign-in sends it. */
+  readonly rememberedDevice?: () => Promise<Readonly<Record<string, string>>>;
 }
 
 /** How long automatic creation may wait for the browser before the page offers a passkey instead. */
@@ -264,7 +266,7 @@ export function createPasskeys<Step>(deps: PasskeyDeps) {
       });
       let answer;
       try {
-        answer = await deps.post(ROUTES.passkeySignIn, { response, ...(input.workspace === undefined ? {} : { workspace: input.workspace }), ...((await deps.linkFields?.()) ?? {}) });
+        answer = await deps.post(ROUTES.passkeySignIn, { response, ...(input.workspace === undefined ? {} : { workspace: input.workspace }), ...((await deps.rememberedDevice?.()) ?? {}), ...((await deps.linkFields?.()) ?? {}) });
       } catch (error) {
         // A passkey Bridge has no record of (removed, or the app's data gone): the browser is told to stop offering it.
         const rpId = typeof options['rpId'] === 'string' ? options['rpId'] : null;
