@@ -1170,7 +1170,8 @@ export function createSignIn(deps: SignInDeps) {
         const verifier = await waitingVerifier(socialKey);
         let reply;
         try {
-          reply = await post(ROUTES.socialFinish, { state: answer.state, code: answer.code, ...(verifier === null ? {} : { code_verifier: verifier }) });
+          // The remembered device only from the browser that started the sign-in, as with an email link.
+          reply = await post(ROUTES.socialFinish, { state: answer.state, code: answer.code, ...(verifier === null ? {} : { code_verifier: verifier, ...(await deviceOf()) }) });
         } catch (error) {
           // No account for the address: the error's `reason` names the provider used, so the page can offer
           // "Create an account with <provider>" in one click (`start(provider, { intent: 'sign-up' })`).
@@ -1231,7 +1232,8 @@ export function createSignIn(deps: SignInDeps) {
         if ('start' in answer) throw new BridgeError('invalid', 'Start a company sign-in with companyLogin.start({ connection }) first.');
         if ('error' in answer) throw new BridgeError('unavailable', "The company's login did not confirm the sign-in. Try again.", { code: answer.error });
         const verifier = await waitingVerifier(companyKey);
-        const reply = await post(ROUTES.companyLoginFinish, { state: answer.state, ...(answer.code === undefined ? {} : { code: answer.code }), ...(verifier === null ? {} : { code_verifier: verifier }) });
+        // The remembered device only from the browser that started the sign-in, as with an email link.
+        const reply = await post(ROUTES.companyLoginFinish, { state: answer.state, ...(answer.code === undefined ? {} : { code: answer.code }), ...(verifier === null ? {} : { code_verifier: verifier, ...(await deviceOf()) }) });
         if (verifier === null) throw new BridgeError('wrong-device', 'Finish signing in in the browser you started in.', { code: 'wrong_device' });
         await deps.signUpStorage.remove(companyKey);
         const said = reply as Record<string, unknown> | undefined;
@@ -1245,7 +1247,7 @@ export function createSignIn(deps: SignInDeps) {
       },
     },
 
-    passkeys: createPasskeys<SignInStep>({ ...deps, languageOf, post, waitingVerifier, proofOf, linkFields: async () => (request === null ? {} : linkFields()), signInSteps: (answer, verifier) => signInSteps(answer, verifier) as never }),
+    passkeys: createPasskeys<SignInStep>({ ...deps, languageOf, post, waitingVerifier, proofOf, rememberedDevice: deviceOf, linkFields: async () => (request === null ? {} : linkFields()), signInSteps: (answer, verifier) => signInSteps(answer, verifier) as never }),
 
     request: {
       /**

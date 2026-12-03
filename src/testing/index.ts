@@ -1011,7 +1011,7 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
           person = addPerson({ email: said.email, password: secret(), workspaces: [{ id: id('ws'), name: `${said.email}'s workspace`, role: 'OWNER' }] });
         }
         if (state.request !== undefined) state.request.used = true;
-        return toWorkspace(person, state.request?.challenge ?? state.challenge, null, state.request);
+        return toWorkspace(person, state.request?.challenge ?? state.challenge, null, state.request, false, { amr: 'fed', device: body['device'] });
       }
       if (route.startsWith('/second-step')) {
         const handle = String(body['flow']);
@@ -1101,7 +1101,7 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
         passkey.lastUsedAt = new Date(now()).toISOString();
         if (record.request?.used === true) return oauth(400, 'invalid_request_uri');
         if (record.request !== undefined) record.request.used = true;
-        return toWorkspace(person, record.pkce as string, typeof body['workspace'] === 'string' ? body['workspace'] : null, record.request);
+        return toWorkspace(person, record.pkce as string, typeof body['workspace'] === 'string' ? body['workspace'] : null, record.request, false, { amr: 'pop', device: body['device'] });
       }
       if (route === '/passkeys/setup-link') {
         const email = String(body['email']).toLowerCase();

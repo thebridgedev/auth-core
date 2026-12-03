@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { codeRefusal, errorFromAnswer, isPasswordChangeRequired, isPasswordExpired } from '../../core/errors.js';
 import { memoryStorage } from '../../core/storage.js';
-import { emailConfirmationOf, type SignInStep } from '../../sign-in.js';
+import { emailConfirmationOf, readSocialReturn, type SignInStep } from '../../sign-in.js';
+import { fakeWebAuthn } from '../../testing/index.js';
 import { clientOn, issuerWithPeople, PASSWORD } from './helpers.js';
 
 /** Email codes, the second step's ways, remembered devices, the Security settings and changing a password. */
@@ -196,6 +197,44 @@ describe('the second step\'s ways', () => {
     await expect(client.signIn.start({ email: 'eve@acme.test', password: PASSWORD })).resolves.toMatchObject({ next: 'second_step' });
     expect(fake.requests.filter((request) => request.path.endsWith('/sign-in')).at(-1)!.body).not.toHaveProperty('device');
     expect(await storage.get(key)).toBeNull();
+  });
+
+  it('TBP-1144: a passkey sign-in sends the remembered device too and skips the step; forgotten, or in another browser, it sends none and asks', async () => {
+    const { fake } = mfaIssuer({ methods: ['password', 'passkeys'] });
+    const storage = memoryStorage();
+    const webauthn = fakeWebAuthn();
+    const client = clientOn(fake, { storage, signUpStorage: storage, webauthn });
+    await second(await client.signIn.start({ email: 'eve@acme.test', password: PASSWORD })).verify(fake.authenticatorCode('eve@acme.test')!, { remember: true });
+    await client.passkeys.add('Work laptop');
+    await client.signOut();
+    const passkeySignIns = () => fake.requests.filter((request) => request.path.endsWith('/passkeys/sign-in'));
+    await expect(client.passkeys.signIn()).resolves.toEqual({ done: true });
+    expect(passkeySignIns().at(-1)!.body).toMatchObject({ device: expect.stringMatching(/^[A-Za-z0-9_-]+$/) as unknown });
+    // Another browser holds no secret: nothing sent, the step asked.
+    await expect(clientOn(fake, { webauthn }).passkeys.signIn()).resolves.toMatchObject({ next: 'second_step' });
+    expect(passkeySignIns().at(-1)!.body).not.toHaveProperty('device');
+    // "Forget remembered devices" forgets it here too.
+    await client.security.forgetDevices();
+    await client.signOut();
+    await expect(client.passkeys.signIn()).resolves.toMatchObject({ next: 'second_step' });
+    expect(passkeySignIns().at(-1)!.body).not.toHaveProperty('device');
+  });
+
+  it('TBP-1144: a social finish sends the remembered device only from the browser that started the sign-in', async () => {
+    const { fake } = mfaIssuer({ social: ['google'] });
+    const storage = memoryStorage();
+    const client = clientOn(fake, { storage, signUpStorage: storage });
+    await second(await client.signIn.start({ email: 'eve@acme.test', password: PASSWORD })).verify(fake.authenticatorCode('eve@acme.test')!, { remember: true });
+    await client.signOut();
+    const finishes = () => fake.requests.filter((request) => request.path.endsWith('/social/finish'));
+    const url = await client.social.start('google', { returnPage: 'https://app.acme.test/auth' });
+    await expect(client.social.finish(readSocialReturn(fake.socialReturn(url, { email: 'eve@acme.test' }))!)).resolves.toEqual({ done: true });
+    expect(finishes().at(-1)!.body).toMatchObject({ code_verifier: expect.any(String) as unknown, device: expect.any(String) as unknown });
+    // Finished in a browser that did not start it: no verifier, so no device either.
+    await client.signOut();
+    const elsewhere = await client.social.start('google', { returnPage: 'https://app.acme.test/auth' });
+    await clientOn(fake).social.finish(readSocialReturn(fake.socialReturn(elsewhere, { email: 'eve@acme.test' }))!).catch(() => undefined);
+    expect(finishes().at(-1)!.body).not.toHaveProperty('device');
   });
 
   it('sets up an authenticator app on the way: the QR address and the key, its first code, recovery codes shown once; a recovery code works once', async () => {
