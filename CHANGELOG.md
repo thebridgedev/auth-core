@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.0.0-alpha.21] - 2026-12-03
+
+### Fixed
+
+- **A remembered device skips the second step at every sign-in.** A passkey sign-in and a social or company sign-in's finish now send the device this browser was remembered as, as password and email-code sign-ins already did, so "Remember this device" is honoured there too (TBP-1144).
+
 ## [1.0.0-alpha.20] - 2026-12-03
 
 ### Added
