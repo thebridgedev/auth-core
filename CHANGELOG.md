@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`workspaces.leave(workspaceId)`.** Removes the signed-in person's own user from the workspace they are signed in to, and only that one; their account and other workspaces stay. Then signs out here and in every tab, since their access there ended at Bridge. Needs a recent sign-in (`recheck.guard`); the workspace's only Owner is refused (`conflict`, 409). Calls `DELETE /v2/accounts/me/memberships/{workspaceId}`; the test issuer serves it (TBP-1148). New public name: to add to the naming table (TBP-840).
+
 ## [1.0.0-alpha.20] - 2026-12-03
 
 ### Added

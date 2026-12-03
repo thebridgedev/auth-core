@@ -422,7 +422,15 @@ export function createBridge(options: BridgeOptions) {
         recheck,
         /** Changing the sign-in address: confirmed in the current inbox, then the new one (see `EmailChange`). */
         emailChange,
-        workspaces: accounts.workspaces,
+        workspaces: {
+          ...accounts.workspaces,
+          /** Removes the person's own user from the workspace they are signed in to, then signs out here and in every tab: their access there ended at Bridge already. */
+          leave: async (workspaceId: string) => {
+            const answer = await accounts.workspaces.leave(workspaceId);
+            await session.signOut();
+            return answer;
+          },
+        },
         me: {
           ...accounts.me,
           /** Deletes the person's own account, then signs out here and in every tab: the session ended at Bridge already. */

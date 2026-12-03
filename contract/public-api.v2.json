@@ -64,6 +64,12 @@
       "POST /v2/identity-access/apps/{appId}/links/preview"
     ]
   },
+  "alsoFromFixesRound3": {
+    "commit": "bridge-server feat/fixes-r3-1148 (a person removes their own user from a workspace, TBP-1148)",
+    "endpoints": [
+      "DELETE /v2/accounts/me/memberships/{workspaceId}"
+    ]
+  },
   "endpoints": [
     {
       "method": "GET",
@@ -586,6 +592,15 @@
     {
       "method": "POST",
       "path": "/v2/accounts/me/accept-ownership",
+      "public": false,
+      "callers": [
+        "person"
+      ],
+      "fields": []
+    },
+    {
+      "method": "DELETE",
+      "path": "/v2/accounts/me/memberships/{workspaceId}",
       "public": false,
       "callers": [
         "person"

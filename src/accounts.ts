@@ -230,6 +230,12 @@ export function createAccounts(deps: AccountsDeps) {
       switch: (workspaceId: string) => deps.session.refresh({ workspace: workspaceId }),
       /** Makes a workspace the person owns. Switch to it to work in it. */
       create: (fields: { readonly name?: string; readonly logo?: string; readonly locale?: string }) => send<Workspace>(ROUTES.workspaceCreate, { body: fields }),
+      /**
+       * Removes the person's own user from the workspace they are signed in to, and only that one: their other
+       * workspaces and their account stay. Needs a recent sign-in: wrap it in `recheck.guard`. Refused
+       * (`conflict`) for the workspace's only Owner.
+       */
+      leave: (workspaceId: string) => send<{ readonly removed: boolean; readonly workspace: string; readonly member: string }>(ROUTES.workspaceLeave, { params: { workspaceId } }),
     },
 
     team: {
