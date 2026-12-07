@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [1.0.0-alpha.23] - 2026-12-07
+## [1.0.0-alpha.24] - 2026-12-07
 
 ### Added
 
@@ -14,6 +14,12 @@
 ### Fixed
 
 - **A page that opens signed in reads the payment lock once (TBP-1040).** The restore's sign-in read it, and the start read it again and dropped the first answer. The start now reads it only when nobody has since the person or workspace last changed, or when that read failed.
+
+## [1.0.0-alpha.23] - 2026-12-07
+
+### Fixed
+
+- **The MCP and CLI guide ships with the package.** `learning/` (the guide for an MCP endpoint and a CLI), `examples/` (the plain Node example) and `mcp/` (the agent guides) are now in the package, and the README has a section on the guard in MCP mode and the CLI helper that links to the guide on Bridge's public guides (the `guides` branch of bridge-cli, read live by `bridge guide` and Bridge's MCP server). The guide installs from the `alpha` tag.
 
 ## [1.0.0-alpha.22] - 2026-12-03
 

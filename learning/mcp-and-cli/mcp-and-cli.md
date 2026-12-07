@@ -11,7 +11,7 @@ A working example is in [`examples/mcp-cli-node`](../../examples/mcp-cli-node/RE
 - Node 22.14 or later.
 
 ```sh
-npm install @nebulr-group/bridge-auth-core
+npm install @nebulr-group/bridge-auth-core@alpha
 ```
 
 ## 1. Protect the MCP endpoint
