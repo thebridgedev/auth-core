@@ -287,6 +287,12 @@ export const ROUTES = {
   payerRefresh: route('POST', 'billing', '/payer/refresh'),
   checkoutConfirm: route('POST', 'billing', '/payer/checkouts/{session}/confirm'),
   portal: route('GET', 'billing', '/payer/portal'),
+  // The workspace's invoices and the buyer's details on them, and the provider's page to add a card.
+  invoices: route('GET', 'billing', '/invoices'),
+  invoice: route('GET', 'billing', '/invoices/{id}'),
+  payerDetails: route('GET', 'billing', '/payer/details'),
+  payerUpdate: route('PATCH', 'billing', '/payer'),
+  cardSetup: route('POST', 'billing', '/payer/card-setup'),
   // The app's server: "count this", and strict limits (hold a unit before an action, confirm it, or give it back).
   usageReport: route('POST', 'billing', '/usage'),
   usageHold: route('POST', 'billing', '/usage/holds'),

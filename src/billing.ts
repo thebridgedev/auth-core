@@ -34,6 +34,71 @@ export interface Plan {
   readonly [field: string]: unknown;
 }
 
+/** One line of an invoice basis. Amounts are in the currency's minor units. */
+export interface InvoiceLine {
+  readonly kind: 'plan' | 'addon' | 'usage' | 'proration';
+  readonly key: string;
+  readonly name: string;
+  readonly quantity: number;
+  readonly listAmount: number;
+  readonly amount: number;
+  readonly discount?: { readonly percentOff: number | null; readonly amountOff: number | null } | null;
+}
+
+/** Where an invoice basis is: not issued yet, issued, paid, overdue, given up, or void. */
+export type InvoiceStatus = 'open' | 'issued' | 'paid' | 'overdue' | 'given_up' | 'void';
+
+/** The buyer's details on invoices, as they were when the period started. */
+export interface InvoiceBuyer {
+  readonly name: string | null;
+  readonly address: string | null;
+  readonly taxId: string | null;
+  readonly invoiceEmail: string | null;
+  readonly country: string | null;
+}
+
+/**
+ * What the workspace owes for one billing period: Bridge's invoice basis, never the legal invoice. `issuer` is the
+ * payment provider that issues it, or null when the app's own system does; `issued` is what the issuer reported.
+ */
+export interface Invoice {
+  readonly id: string;
+  readonly period: { readonly start: string | null; readonly end: string | null };
+  readonly plan: string | null;
+  readonly currency: string;
+  readonly lines: readonly InvoiceLine[];
+  readonly dealDiscount: number;
+  readonly tax: { readonly basisPoints: number | null; readonly amount: number };
+  readonly subtotal: number;
+  readonly total: number;
+  readonly buyer: InvoiceBuyer;
+  readonly collection: 'card' | 'invoice';
+  readonly daysUntilDue: number | null;
+  readonly status: InvoiceStatus;
+  readonly final: boolean;
+  readonly issuer: string | null;
+  readonly issued: { readonly by: string; readonly number: string; readonly issuedAt: string | null; readonly dueAt: string | null; readonly url: string | null } | null;
+  readonly paidAt: string | null;
+}
+
+/** How the workspace pays: card, by invoice, or by invoice while it waits for a card. */
+export type PaysBy = { readonly method: 'card'; readonly cardAddedAt: string | null } | { readonly method: 'invoice' | 'card_pending'; readonly daysUntilDue: number };
+
+/** The workspace's billing details: who pays, the buyer on invoices, and how it pays. */
+export interface BillingDetails {
+  readonly email: string | null;
+  readonly name: string | null;
+  readonly country: string | null;
+  readonly address: string | null;
+  readonly taxId: string | null;
+  readonly invoiceEmail: string | null;
+  readonly paysBy: PaysBy;
+  readonly [field: string]: unknown;
+}
+
+/** A change to the buyer's details on invoices: it applies from the next invoice. */
+export type BillingDetailsChange = Partial<Pick<BillingDetails, 'name' | 'address' | 'taxId' | 'invoiceEmail' | 'country'>>;
+
 export type BillingStatus = 'none' | 'trialing' | 'active' | 'past_due' | 'canceled';
 /** Whether the workspace can be used: `ok`, needs a plan, has a payment due, or is blocked. */
 export type BillingAccess = 'ok' | 'needs_plan' | 'payment_due' | 'blocked';
@@ -197,5 +262,15 @@ export function createBilling(deps: BillingDeps) {
     reactivate: () => changing(send<BillingFacts>(ROUTES.payerReactivate)),
     /** Asks Bridge to read the subscription from the payment provider again. */
     refresh: () => changing(send<BillingFacts>(ROUTES.payerRefresh)),
+    /** The workspace's invoices, newest first: its billing people only (`billing:read`). */
+    invoices: () => send<Invoice[]>(ROUTES.invoices),
+    /** One invoice basis, for its printable page or the issuer's PDF. */
+    invoice: (id: string) => send<Invoice>(ROUTES.invoice, { params: { id } }),
+    /** The workspace's billing details: the buyer on invoices, and how it pays. */
+    details: () => send<BillingDetails>(ROUTES.payerDetails),
+    /** Changes the buyer's details on invoices (`billing:manage`); they apply from the next invoice. */
+    updateDetails: (change: BillingDetailsChange) => changing(send<BillingDetails>(ROUTES.payerUpdate, { body: change })),
+    /** The payment provider's own page where a workspace waiting for a card adds one: send the person to its `url`. */
+    cardSetup: (returnUrl?: string) => send<{ url: string }>(ROUTES.cardSetup, { body: returnUrl === undefined ? returnTo() : { returnUrl } }),
   };
 }

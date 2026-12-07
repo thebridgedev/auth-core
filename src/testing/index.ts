@@ -369,6 +369,10 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
   const forcedAnswers = new Map<string, { status: number; body: unknown }>();
   const planChoices: { plan: string; returnUrl: string | null }[] = [];
   const portalReturns: (string | null)[] = [];
+  // The workspace's invoices and billing details, and the card pages asked for.
+  let invoices: Record<string, unknown>[] = [];
+  let details: Record<string, unknown> = { email: null, name: null, country: null, address: null, taxId: null, invoiceEmail: null, trials: [], deal: null, paysBy: { method: 'card', cardAddedAt: null } };
+  const cardSetups: (string | null)[] = [];
   let checkoutOrigins: string[] | null = null;
   let facts: Record<string, unknown> = { plan: null, status: 'none', access: 'needs_plan', features: {}, limits: {}, usage: {}, periodStart: null, periodEnd: null, trialEnd: null, cancelAtPeriodEnd: false, waiting: null, locked: false };
   let plans: Record<string, unknown>[] = [];
@@ -1724,6 +1728,21 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
       facts = { ...facts, plan: plan === undefined ? null : { key: plan['key'], name: plan['name'] }, status: 'active', access: 'ok', waiting: null };
       return json(200, facts);
     }
+    if (path === '/v2/billing/invoices' && method === 'GET') return json(200, invoices);
+    const invoiceAt = /^\/v2\/billing\/invoices\/([^/]+)$/.exec(path);
+    if (invoiceAt !== null && method === 'GET') {
+      const found = invoices.find((each) => each['id'] === invoiceAt[1]);
+      return found === undefined ? problem(404, 'not-found', '') : json(200, found);
+    }
+    if (path === '/v2/billing/payer/details' && method === 'GET') return json(200, details);
+    if (path === '/v2/billing/payer' && method === 'PATCH') {
+      details = { ...details, ...(body as Record<string, unknown>) };
+      return json(200, details);
+    }
+    if (path === '/v2/billing/payer/card-setup' && method === 'POST') {
+      cardSetups.push(((body ?? {}) as { returnUrl?: string }).returnUrl ?? null);
+      return json(200, { url: 'https://cards.bridge.test/setup' });
+    }
     if (path === '/v2/billing/payer/portal' && method === 'GET') {
       portalReturns.push(url.searchParams.get('returnUrl'));
       return json(200, { url: 'https://portal.bridge.test/session' });
@@ -2017,6 +2036,16 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
     planChoices,
     /** The return address each billing portal call carried (null: none). */
     portalReturns,
+    /** The workspace's invoices, as Bridge answers them. */
+    setInvoices(given: readonly Record<string, unknown>[]): void {
+      invoices = [...given];
+    },
+    /** The workspace's billing details, as Bridge answers them; a PATCH changes them. */
+    setBillingDetails(given: Record<string, unknown>): void {
+      details = { ...details, ...given };
+    },
+    /** The return address each card page call carried. */
+    cardSetups,
     /** Makes a checkout need a return address on one of these origins, as Bridge does (`null`: none is checked). */
     requireCheckoutReturnOn(origins: readonly string[] | null): void {
       checkoutOrigins = origins === null ? null : [...origins];
