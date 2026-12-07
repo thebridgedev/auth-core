@@ -69,6 +69,23 @@ describe('flags: results only, over OFREP', () => {
     expect(client.flags.enabled('reports')).toBe(true);
   });
 
+  it('reads the results after a plan change ends the session right after sign-in, though the renewed token is refused for a moment too (TBP-1201)', async () => {
+    const { fake } = issuerWithPeople();
+    fake.setFlags({ 'bridge-billing-manage': true });
+    const client = clientOn(fake);
+    await client.ready;
+    const tokens = () => fake.requests.filter((request) => request.path.endsWith('/token')).length;
+    const before = tokens();
+    // The plan change lands as the person signs in: Bridge takes back every token issued until a moment after it, so the
+    // sign-in's token is refused, and so is the one the SDK renews at once.
+    fake.refuseTokensFor(600);
+    await client.signIn.start({ email: 'alice@acme.test', password: PASSWORD });
+    await until(() => client.flags.enabled('bridge-billing-manage'), 5_000);
+    // The sign-in, the renewal at once (still refused) and a later one.
+    expect(tokens()).toBeGreaterThanOrEqual(before + 3);
+    expect(client.session.get().status).toBe('signed-in');
+  }, 10_000);
+
   it('revalidates with the ETag: an unchanged answer is a 304 and keeps the results', async () => {
     const { fake } = issuerWithPeople();
     fake.setFlags({ reports: true });
