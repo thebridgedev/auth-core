@@ -4,6 +4,7 @@ import { call, type Fetch } from './core/http.js';
 import { ROUTES } from './core/routes.js';
 import { storageKey, type BridgeStorage } from './core/storage.js';
 import { Store, randomId, sleep, type Readable } from './core/util.js';
+import { RENEW_WAITS_MS } from './renewal.js';
 import type { Session } from './session.js';
 
 /**
@@ -256,7 +257,8 @@ export class Flags {
     this.statusStore.set('idle');
   }
 
-  private async fetchOnce(renewed = false): Promise<void> {
+  /** `renewals`: how many times this read has renewed the session already, for a refused token. */
+  private async fetchOnce(renewals = 0): Promise<void> {
     const signedIn = this.deps.session.state.get().status === 'signed-in';
     const context = this.contextNow();
     let endpoints: Endpoints;
@@ -291,14 +293,20 @@ export class Flags {
     } catch (error) {
       if (isBridgeError(error, 'signed-out') && signedIn) {
         // A token issued before a change to what the person may do (their plan, their role) is refused once Bridge has
-        // saved the change: renew it once and ask again. A session that cannot be renewed has ended, and signs out.
-        if (renewed || this.deps.session.state.get().status !== 'signed-in') return;
+        // saved the change: renew it and ask again. Bridge takes back the tokens issued until a moment after the change,
+        // so a token renewed at once (a plan change just after the sign-in) can be refused too: wait a little longer and
+        // renew again, as the other reads do (renewal.ts), then give up. A session that cannot be renewed has ended, and
+        // signs out.
+        const wait = RENEW_WAITS_MS[renewals];
+        if (wait === undefined) return;
+        if (wait > 0) await sleep(wait);
+        if (this.deps.session.state.get().status !== 'signed-in' || this.contextNow() !== context) return;
         try {
           await this.deps.session.refresh({ force: true });
         } catch {
           return;
         }
-        return this.fetchOnce(true);
+        return this.fetchOnce(renewals + 1);
       }
       // Results already held stay: they are Bridge's answers for this same person, workspace and session (a change of any
       // of them dropped them). None held: every flag gives its fallback.

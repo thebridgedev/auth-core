@@ -11,6 +11,10 @@
 - **Add-ons next to the plan (TBP-819).** `billing.addons()` (the add-ons on offer), `billing.addAddon(key, { currency?, interval?, returnUrl? })` and `billing.removeAddon(key)` (a paid one ends at the end of the period). The facts answer `addons`, the add-ons the workspace holds. New types `Addon`, `WorkspaceAddon`. The fake issuer (`testing`) answers them (`setAddons`, `addonChanges`).
 - **The workspace's invoices and billing details (TBP-1015, TBP-1016), and a card page (TBP-838).** `billing.invoices()`, `billing.invoice(id)`, `billing.details()`, `billing.updateDetails(change)` (the buyer on invoices: company name, address, VAT number, invoice email; from the next invoice) and `billing.cardSetup(returnUrl?)` (the payment provider's own page where a workspace paying by invoice adds a card). New types `Invoice`, `InvoiceLine`, `InvoiceStatus`, `InvoiceBuyer`, `BillingDetails`, `BillingDetailsChange`, `PaysBy`. The fake issuer (`testing`) answers them (`setInvoices`, `setBillingDetails`, `cardSetups`).
 
+### Fixed
+
+- **Flags after a plan change right after sign-in (TBP-1201).** Bridge takes back the tokens issued until a moment after a plan or role change, so the token the SDK renewed at once could be refused too, and the flags gave up: `billingManage` and the other flags stayed off until a reload. A flag read refused as signed out now renews the session the way the billing and account reads do (at once, then after 1, 2 and 4 seconds) and reads the flags again on the new token. Token issuing and checking are unchanged.
+
 ## [1.0.0-alpha.24] - 2026-12-07
 
 ### Added
