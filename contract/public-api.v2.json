@@ -5,6 +5,13 @@
     "commit": "3ae3237677faf6f006502f40d099c24316855be8",
     "note": "bridge-server feat/tbp-835-security: M42 + M43 + M45 merged (TBP-835)"
   },
+  "alsoFromAddons": {
+    "commit": "bridge-server feat/m56-promo-addons 3caee668",
+    "note": "TBP-819: a person of the app reads the add-ons on offer (GET products), and the payer facts answer addons",
+    "endpoints": [
+      "GET /v2/billing/products"
+    ]
+  },
   "alsoFromDeals": {
     "commit": "bridge-server feat/m56-deals-invoice c795da69",
     "note": "TBP-1015, TBP-1016, TBP-838: the workspace's invoices, its billing details, the buyer fields on PATCH payer, and card setup",
@@ -2472,6 +2479,7 @@
       "public": false,
       "callers": [
         "app_key",
+        "person",
         "service:mcp"
       ],
       "fields": []

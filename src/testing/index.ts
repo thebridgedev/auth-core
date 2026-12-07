@@ -373,6 +373,9 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
   let invoices: Record<string, unknown>[] = [];
   let details: Record<string, unknown> = { email: null, name: null, country: null, address: null, taxId: null, invoiceEmail: null, trials: [], deal: null, paysBy: { method: 'card', cardAddedAt: null } };
   const cardSetups: (string | null)[] = [];
+  // The add-ons on offer, and each add or remove asked for.
+  let addons: Record<string, unknown>[] = [];
+  const addonChanges: { product: string; quantity: number; returnUrl: string | null }[] = [];
   let checkoutOrigins: string[] | null = null;
   let facts: Record<string, unknown> = { plan: null, status: 'none', access: 'needs_plan', features: {}, limits: {}, usage: {}, periodStart: null, periodEnd: null, trialEnd: null, cancelAtPeriodEnd: false, waiting: null, locked: false };
   let plans: Record<string, unknown>[] = [];
@@ -1728,6 +1731,20 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
       facts = { ...facts, plan: plan === undefined ? null : { key: plan['key'], name: plan['name'] }, status: 'active', access: 'ok', waiting: null };
       return json(200, facts);
     }
+    if (path === '/v2/billing/products' && method === 'GET') return json(200, addons);
+    const addonAt = /^\/v2\/billing\/payer\/addons\/([^/]+)$/.exec(path);
+    if (addonAt !== null && method === 'PUT') {
+      const key = decodeURIComponent(addonAt[1] ?? '');
+      const given = (body ?? {}) as { quantity?: number; returnUrl?: string };
+      const offered = addons.find((each) => each['key'] === key);
+      if (offered === undefined) return problem(404, 'not-found', '');
+      const quantity = given.quantity ?? 1;
+      addonChanges.push({ product: key, quantity, returnUrl: given.returnUrl ?? null });
+      const held = ((facts['addons'] as Record<string, unknown>[] | undefined) ?? []).filter((each) => each['key'] !== key);
+      // An add: held now. A remove: held until the end of the period, as a paid add-on is.
+      facts = { ...facts, addons: [...held, { key, name: offered['name'], quantity: quantity === 0 ? 1 : quantity, endsAtPeriodEnd: quantity === 0 }] };
+      return json(200, { status: quantity === 0 ? 'scheduled' : 'changed' });
+    }
     if (path === '/v2/billing/invoices' && method === 'GET') return json(200, invoices);
     const invoiceAt = /^\/v2\/billing\/invoices\/([^/]+)$/.exec(path);
     if (invoiceAt !== null && method === 'GET') {
@@ -2046,6 +2063,12 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
     },
     /** The return address each card page call carried. */
     cardSetups,
+    /** The add-ons on offer, as Bridge answers them. */
+    setAddons(given: readonly Record<string, unknown>[]): void {
+      addons = [...given];
+    },
+    /** Each add-on added (quantity 1) or taken off (0), with the return address it carried. */
+    addonChanges,
     /** Makes a checkout need a return address on one of these origins, as Bridge does (`null`: none is checked). */
     requireCheckoutReturnOn(origins: readonly string[] | null): void {
       checkoutOrigins = origins === null ? null : [...origins];

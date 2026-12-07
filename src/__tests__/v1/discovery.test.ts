@@ -157,8 +157,8 @@ describe("discovery: Bridge's own discovery document", () => {
     const endpoints = endpointsFrom(readMetadata(doc.issuer, doc));
     for (const route of Object.values(ROUTES)) {
       if (!endpoints.offers(route)) continue;
-      const path = new URL(endpoints.url(route, { appId: String(doc['bridge_app']), memberId: 'm', inviteId: 'i', session: 's', sessionId: 's', key: 'k', token: 't', passkeyId: 'p', holdId: 'h', id: 'n', metric: 'x', method: 'w', approvalId: 'a', workspaceId: 'ws' })).pathname;
-      const expected = (CONTRACT_PATHS[route.at] + route.path).replace('{appId}', String(doc['bridge_app'])).replace(/\{[a-zA-Z]+\}/g, (name) => ({ '{memberId}': 'm', '{id}': 'n', '{inviteId}': 'i', '{session}': 's', '{sessionId}': 's', '{key}': 'k', '{token}': 't', '{passkeyId}': 'p', '{holdId}': 'h', '{metric}': 'x', '{method}': 'w', '{approvalId}': 'a', '{workspaceId}': 'ws' })[name] ?? name);
+      const path = new URL(endpoints.url(route, { appId: String(doc['bridge_app']), memberId: 'm', inviteId: 'i', session: 's', sessionId: 's', key: 'k', token: 't', passkeyId: 'p', holdId: 'h', id: 'n', product: 'pr', metric: 'x', method: 'w', approvalId: 'a', workspaceId: 'ws' })).pathname;
+      const expected = (CONTRACT_PATHS[route.at] + route.path).replace('{appId}', String(doc['bridge_app'])).replace(/\{[a-zA-Z]+\}/g, (name) => ({ '{memberId}': 'm', '{id}': 'n', '{product}': 'pr', '{inviteId}': 'i', '{session}': 's', '{sessionId}': 's', '{key}': 'k', '{token}': 't', '{passkeyId}': 'p', '{holdId}': 'h', '{metric}': 'x', '{method}': 'w', '{approvalId}': 'a', '{workspaceId}': 'ws' })[name] ?? name);
       expect(path).toBe(expected);
     }
   });

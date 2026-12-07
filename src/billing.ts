@@ -34,6 +34,28 @@ export interface Plan {
   readonly [field: string]: unknown;
 }
 
+/**
+ * An add-on on offer: bought next to a plan, it adds features and to limits. `limits` say how much one unit adds to each
+ * metric; a price with `usage` charges each unit of a metric beyond what it includes.
+ */
+export interface Addon {
+  readonly key: string;
+  readonly name: string;
+  readonly description: string;
+  readonly prices: readonly Price[];
+  readonly features: readonly { readonly key: string; readonly name: string }[];
+  readonly limits: readonly { readonly metric: string; readonly add: number }[];
+  readonly [field: string]: unknown;
+}
+
+/** An add-on the workspace holds: how many, and whether it ends at the end of the period (it was taken off). */
+export interface WorkspaceAddon {
+  readonly key: string;
+  readonly name: string;
+  readonly quantity: number;
+  readonly endsAtPeriodEnd: boolean;
+}
+
 /** One line of an invoice basis. Amounts are in the currency's minor units. */
 export interface InvoiceLine {
   readonly kind: 'plan' | 'addon' | 'usage' | 'proration';
@@ -127,6 +149,8 @@ export interface BillingFacts {
   readonly locked: boolean;
   /** While a payment is overdue and the provider retries it: its schedule. Absent or null otherwise. */
   readonly retry?: BillingRetry | null;
+  /** The add-ons the workspace holds. Absent from a Bridge that does not say. */
+  readonly addons?: readonly WorkspaceAddon[];
   readonly [field: string]: unknown;
 }
 
@@ -262,6 +286,16 @@ export function createBilling(deps: BillingDeps) {
     reactivate: () => changing(send<BillingFacts>(ROUTES.payerReactivate)),
     /** Asks Bridge to read the subscription from the payment provider again. */
     refresh: () => changing(send<BillingFacts>(ROUTES.payerRefresh)),
+    /** The add-ons on offer, to buy next to the plan (Bridge's products of kind `addon`). */
+    addons: async () => (await send<(Addon & { kind?: string; archived?: boolean })[]>(ROUTES.addons)).filter((each) => (each.kind ?? 'addon') === 'addon' && each.archived !== true) as Addon[],
+    /**
+     * Adds an add-on to the workspace's plan. A paid one goes through the payment provider: a checkout to send the person
+     * to (`payment_required`), or the running subscription changed and paid now (`waiting_for_payment`).
+     */
+    addAddon: (key: string, choice: { readonly currency?: string; readonly interval?: string; readonly returnUrl?: string } = {}) =>
+      changing(send<PlanChange>(ROUTES.payerAddon, { params: { product: key }, body: { ...returnTo(), ...choice, quantity: 1 } })),
+    /** Takes an add-on off: a paid one ends at the end of the period (`scheduled`), and the facts say so until then. */
+    removeAddon: (key: string) => changing(send<PlanChange>(ROUTES.payerAddon, { params: { product: key }, body: { quantity: 0 } })),
     /** The workspace's invoices, newest first: its billing people only (`billing:read`). */
     invoices: () => send<Invoice[]>(ROUTES.invoices),
     /** One invoice basis, for its printable page or the issuer's PDF. */

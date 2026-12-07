@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Add-ons next to the plan (TBP-819).** `billing.addons()` (the add-ons on offer), `billing.addAddon(key, { currency?, interval?, returnUrl? })` and `billing.removeAddon(key)` (a paid one ends at the end of the period). The facts answer `addons`, the add-ons the workspace holds. New types `Addon`, `WorkspaceAddon`. The fake issuer (`testing`) answers them (`setAddons`, `addonChanges`).
 - **The workspace's invoices and billing details (TBP-1015, TBP-1016), and a card page (TBP-838).** `billing.invoices()`, `billing.invoice(id)`, `billing.details()`, `billing.updateDetails(change)` (the buyer on invoices: company name, address, VAT number, invoice email; from the next invoice) and `billing.cardSetup(returnUrl?)` (the payment provider's own page where a workspace paying by invoice adds a card). New types `Invoice`, `InvoiceLine`, `InvoiceStatus`, `InvoiceBuyer`, `BillingDetails`, `BillingDetailsChange`, `PaysBy`. The fake issuer (`testing`) answers them (`setInvoices`, `setBillingDetails`, `cardSetups`).
 
 ## [1.0.0-alpha.24] - 2026-12-07
