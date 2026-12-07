@@ -446,7 +446,23 @@ export function createBridge(options: BridgeOptions) {
             return answer;
           },
         },
-        team: accounts.team,
+        team: {
+          ...accounts.team,
+          workspace: {
+            ...accounts.team.workspace,
+            /**
+             * Restores the workspace while it waits to be deleted, then renews the session and the flags at once: Bridge
+             * refuses the tokens that said it waits, and the next one says it is active, so writes work again without signing out.
+             */
+            restore: async () => {
+              const restored = await accounts.team.workspace.restore();
+              await session.refresh({ force: true });
+              // Bridge's flags say what the person may change: read again for the active workspace, not the waiting one.
+              if (options.loadFlags !== false) await flags.load();
+              return restored;
+            },
+          },
+        },
         /** What happened in the person's workspace (their own activity, unless their role reads the workspace's audit log). */
         activity: accounts.activity,
         sessions: accounts.sessions,

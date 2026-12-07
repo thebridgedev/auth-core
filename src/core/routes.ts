@@ -262,6 +262,8 @@ export const ROUTES = {
   workspaceCreate: route('POST', 'accounts', '/workspaces'),
   workspace: route('GET', 'accounts', '/workspace'),
   workspaceUpdate: route('PATCH', 'accounts', '/workspace'),
+  // An Owner restores the workspace while it waits to be deleted.
+  workspaceRestore: route('POST', 'accounts', '/workspace/restore'),
   members: route('GET', 'accounts', '/members'),
   member: route('GET', 'accounts', '/members/{memberId}'),
   memberUpdate: route('PATCH', 'accounts', '/members/{memberId}'),

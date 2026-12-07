@@ -49,6 +49,22 @@ describe('accounts: the person, workspaces and the team, over REST', () => {
     await expect(alice.workspaces.leave('ws-acme')).rejects.toMatchObject({ kind: 'conflict', status: 409 });
   });
 
+  it('an Owner reads that the workspace waits to be deleted, with its date, and restores it; the session is renewed and says active (TBP-1165)', async () => {
+    const { fake } = issuerWithPeople();
+    fake.scheduleDeletion('ws-acme', '2027-01-06T10:00:00.000Z');
+    const client = clientOn(fake);
+    await client.signIn.start({ email: 'alice@acme.test', password: PASSWORD });
+    expect(client.session.get()).toMatchObject({ status: 'signed-in', workspace: { id: 'ws-acme', standing: 'deletion_scheduled' } });
+    await expect(client.team.workspace.get()).resolves.toMatchObject({ id: 'ws-acme', state: 'deletion_scheduled', deleteAt: '2027-01-06T10:00:00.000Z' });
+    await expect(client.team.workspace.restore()).resolves.toMatchObject({ id: 'ws-acme', state: 'active', deleteAt: null });
+    expect(fake.requests.some((request) => request.method === 'POST' && request.path === '/v2/accounts/workspace/restore')).toBe(true);
+    // No sign-out: the renewed session says the workspace is active.
+    expect(client.session.get()).toMatchObject({ status: 'signed-in', workspace: { id: 'ws-acme', standing: 'active' } });
+    // It no longer waits: a second restore is refused, and the session stays.
+    await expect(client.team.workspace.restore()).rejects.toMatchObject({ kind: 'conflict', status: 409 });
+    expect(client.session.get()).toMatchObject({ status: 'signed-in' });
+  });
+
   it('creates a workspace', async () => {
     const { client } = await aliceClient();
     await expect(client.workspaces.create({ name: 'New Co' })).resolves.toMatchObject({ name: 'New Co' });

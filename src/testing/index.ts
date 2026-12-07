@@ -267,6 +267,8 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
   const refreshTokens = new Map<string, { session: string; rotatedAt: number | null }>();
   // Tokens given before this time are refused too: a lock's revocation entry takes effect a little after it is written.
   let refuseGivenBefore = 0;
+  /** Workspaces waiting to be deleted, with when (as Bridge's `deleteAt`): only their Owners come in, and only read. */
+  const deletionScheduled = new Map<string, string>();
   const codes = new Map<string, Code>();
   const flows = new Map<string, { user: string; challenge: string; request?: SignInRequest }>();
   const socialStates = new Map<string, { provider: string; intent: string; challenge: string; returnPage: string; request?: SignInRequest; used: boolean }>();
@@ -457,7 +459,7 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
     claimedAuthTimes.set(session.id, Math.max(claimedAuthTimes.get(session.id) ?? -Infinity, claimed));
     const access = fakeJwt('at+jwt', {
       iss: issuer, aud: `${origin}/api`, sub: person.id, aid: appId, sid: session.id, jti: secret(), exp, auth_time: Math.floor(session.authTime / 1000),
-      ...(membership === null ? {} : { tid: membership.id, wst: 'active' }),
+      ...(membership === null ? {} : { tid: membership.id, wst: deletionScheduled.has(membership.id) ? 'deletion_scheduled' : 'active' }),
       email: person.email, email_verified: true,
     });
     accessTokens.set(access, { session: session.id, user: person.id, workspace: session.workspace, exp: exp * 1000, authTime: session.authTime, ...(now() < refuseGivenBefore ? { refused: true as const } : {}) });
@@ -1582,6 +1584,20 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
       person.workspaces.splice(person.workspaces.indexOf(here), 1);
       return json(200, { removed: true, workspace: named, member: `mem-${person.id}` });
     }
+    if ((path === '/v2/accounts/workspace' && method === 'GET') || (path === '/v2/accounts/workspace/restore' && method === 'POST')) {
+      // As Bridge: the workspace the token is for, with its state; any Owner restores it while it waits to be deleted.
+      const refused = workspaceRequired();
+      if (refused !== null) return refused;
+      const here = person.workspaces.find((each) => each.id === session.workspace);
+      if (here === undefined) return problem(404, 'not-found', 'Not found.');
+      if (method === 'POST') {
+        if (here.role !== 'OWNER') return problem(403, 'forbidden', 'This needs the privilege workspace:delete.');
+        if (!deletionScheduled.has(here.id)) return problem(409, 'conflict', 'This workspace is not waiting to be deleted.');
+        deletionScheduled.delete(here.id);
+      }
+      const deleteAt = deletionScheduled.get(here.id) ?? null;
+      return json(200, { id: here.id, name: here.name, logo: null, locale: 'en', metadata: {}, onboarded: true, state: deleteAt === null ? 'active' : 'deletion_scheduled', deleteAt, joinRole: null, createdAt: null });
+    }
     if (path === '/v2/accounts/workspaces' && method === 'POST') {
       const made = { id: id('ws'), name: String(body['name'] ?? ''), role: 'OWNER' };
       person.workspaces.push(made);
@@ -1828,6 +1844,10 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
       const code = secret();
       socialCodes.set(code, { email: person.email.toLowerCase(), verified: person.verified !== false, unconfirmed: person.unconfirmed === true, state });
       return `${found.returnPage}#${new URLSearchParams({ bridge: 'social', state, code }).toString()}`;
+    },
+    /** Schedules a workspace's deletion, as its Owner's delete does on Bridge: tokens issued from now on say `deletion_scheduled`. */
+    scheduleDeletion(workspaceId: string, deleteAt = new Date(now() + 30 * 24 * 3600 * 1000).toISOString()): void {
+      deletionScheduled.set(workspaceId, deleteAt);
     },
     /** The last second-step code texted to a number, or null. The backup code every setup gives is `BACK-UPCO-DE12`. */
     lastText: (to: string): string | null => [...sentTexts].reverse().find((each) => each.to === to)?.code ?? null,

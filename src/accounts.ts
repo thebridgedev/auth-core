@@ -111,7 +111,10 @@ export interface Workspace {
   readonly locale: string;
   readonly metadata: Readonly<Record<string, unknown>>;
   readonly onboarded: boolean;
+  /** `active`, `suspended`, or `deletion_scheduled` while it waits to be deleted (then only its Owners may enter, and only read). */
   readonly state: string;
+  /** When a workspace waiting to be deleted is deleted for good (ISO 8601); null otherwise. Absent from an older Bridge. */
+  readonly deleteAt?: string | null;
   readonly joinRole: string | null;
   readonly createdAt: string | null;
   readonly [field: string]: unknown;
@@ -242,6 +245,11 @@ export function createAccounts(deps: AccountsDeps) {
       workspace: {
         get: () => send<Workspace>(ROUTES.workspace),
         update: (fields: WorkspaceUpdate) => send<Workspace>(ROUTES.workspaceUpdate, { body: fields }),
+        /**
+         * Restores the workspace while it waits to be deleted (its standing `deletion_scheduled`): one of its Owners.
+         * Refused with `conflict` (409) when it does not wait. See the client's `team.workspace.restore`, which renews the session.
+         */
+        restore: () => send<Workspace>(ROUTES.workspaceRestore),
       },
       members: {
         list: (options: Page & { readonly search?: string } = {}) => send<Member[]>(ROUTES.members, { query: { ...paging(options), search: options.search } }),
