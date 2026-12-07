@@ -335,6 +335,16 @@ export class Session {
     await this.adoptUnlessEnded(answer, null, endings);
   }
 
+  /**
+   * Trades an approved short code's device code for tokens (RFC 8628, 3.4): a device's sign-in. Refused with
+   * Bridge's OAuth code (`authorization_pending`, `slow_down`, `access_denied`, `expired_token`) while it is not approved.
+   */
+  async exchangeDeviceCode(deviceCode: string): Promise<void> {
+    const endings = this.endings;
+    const answer = await this.tokenCall({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: deviceCode });
+    await this.adoptUnlessEnded(answer, null, endings);
+  }
+
   /** Adopts new tokens, unless the session ended since they were asked for: then they are revoked instead. */
   private async adoptUnlessEnded(answer: TokenAnswer, previousIdToken: string | null, endings: number): Promise<void> {
     if (this.endings !== endings || this.signingOut) {

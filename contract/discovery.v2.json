@@ -2,7 +2,8 @@
   "about": "The issuer's metadata exactly as Bridge's discovery endpoint builds it, field for field, with the values of Bridge's own test of it. The revocation lanes are the four every app's copy carries when deployed. The discovery test checks that the SDK reads this document as it is.",
   "source": {
     "file": "microservices/identity-access/src/controllers.ts (discovery) and identity-access.test.ts",
-    "commit": "c443583bcd10d0c877a0beccb86bec4de7764bec"
+    "commit": "c443583bcd10d0c877a0beccb86bec4de7764bec",
+    "note": "device_authorization, device_request and sign_in_request_approval are listed as for an app that switched sign-in with a short code on (Authentication > Tools); Bridge lists them only then."
   },
   "document": {
     "issuer": "https://bridge.test/identity-access/apps/app-1",
@@ -93,7 +94,10 @@
         "sign_in_requests": "https://bridge.test/v2/identity-access/apps/app-1/sign-in-requests",
         "approval_requests": "https://bridge.test/v2/identity-access/approval-requests",
         "approvals": "https://bridge.test/v2/identity-access/approvals",
-        "approval_sign_in": "https://bridge.test/v2/identity-access/apps/app-1/approval-requests/sign-in"
+        "approval_sign_in": "https://bridge.test/v2/identity-access/apps/app-1/approval-requests/sign-in",
+        "device_authorization": "https://bridge.test/v2/identity-access/apps/app-1/device-authorization",
+        "device_request": "https://bridge.test/v2/identity-access/apps/app-1/device/request",
+        "sign_in_request_approval": "https://bridge.test/v2/identity-access/sign-in-requests/approve"
       }
     }
   }

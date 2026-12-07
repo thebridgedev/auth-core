@@ -40,10 +40,12 @@ export type { HandoffRequest } from './handoff.js';
 export { ownDestination } from './logout.js';
 export type { LogoutOptions, LogoutResult } from './logout.js';
 export { initiatedSignIn, isHostedReturn } from './hosted.js';
+export { DEVICE_NAME_MAX } from './device-sign-in.js';
+export type { DeviceSignInAsk, DeviceSignInOptions, DeviceSignInStarted } from './device-sign-in.js';
 export type { HostedStartOptions, InitiatedSignIn } from './hosted.js';
 
 export { USER_LANGUAGES } from './accounts.js';
-export type { ActivityEvent, ActivityPage, ActivityScope, Approval, Invite, Me, MeUpdate, Member, MemberUpdate, MyWorkspace, Page, ProfileField, Role, UserLanguage, Workspace, WorkspaceUpdate } from './accounts.js';
+export type { ActivityEvent, ActivityPage, ActivityScope, Approval, Invite, Me, MeUpdate, Member, MemberUpdate, MySession, MyWorkspace, Page, ProfileField, Role, UserLanguage, Workspace, WorkspaceUpdate } from './accounts.js';
 export { FlagSet, STANDARD_FLAGS } from './flags.js';
 export type { FlagReason, FlagResult, FlagsStatus, Hint } from './flags.js';
 export { DEFAULT_MANAGE_ROUTE, ENTITLEMENT_FLAG_PREFIX, entitlementFlag, isLimitReached, quotaExceededBody, snapshotOf } from './quota.js';

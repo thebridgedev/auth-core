@@ -12,6 +12,23 @@ import type { Session } from './session.js';
  * `bridge-team-manage`), not the person's role.
  */
 
+/**
+ * One of the person's signed-in sessions. `kind` and `client` come from a newer Bridge: `device` is a device that signed in
+ * with a short code and named itself, its name in `client.name` ("Living room TV").
+ */
+export interface MySession {
+  readonly id: string;
+  readonly current: boolean;
+  readonly signedInAt: string;
+  readonly lastUsedAt: string;
+  readonly methods: string[];
+  readonly kind?: 'browser' | 'cli' | 'assistant' | 'device';
+  readonly clientId?: string;
+  readonly client?: { readonly id: string; readonly name: string };
+  readonly workspace?: { readonly id: string; readonly name: string | null } | null;
+  readonly delete?: boolean;
+}
+
 /** The languages Bridge's screens and emails are in: a person's own language is one of them. */
 export const USER_LANGUAGES = ['en', 'da', 'de', 'es', 'fi', 'fr', 'it', 'nb', 'nl', 'pl', 'pt', 'sv'] as const;
 export type UserLanguage = (typeof USER_LANGUAGES)[number];
@@ -304,7 +321,7 @@ export function createAccounts(deps: AccountsDeps) {
 
     sessions: {
       /** The person's signed-in devices. */
-      list: () => send<{ id: string; current: boolean; signedInAt: string; lastUsedAt: string; methods: string[] }[]>(ROUTES.sessions),
+      list: () => send<MySession[]>(ROUTES.sessions),
       /** Signs one of the person's other devices out. */
       end: (sessionId: string) => send<void>(ROUTES.sessionEnd, { params: { sessionId } }),
     },

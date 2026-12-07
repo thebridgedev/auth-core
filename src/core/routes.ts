@@ -70,7 +70,10 @@ export type EndpointName =
   | 'events_and_logs'
   | 'approval_requests'
   | 'approvals'
-  | 'approval_sign_in';
+  | 'approval_sign_in'
+  | 'device_authorization'
+  | 'device_request'
+  | 'sign_in_request_approval';
 
 /** Where each endpoint is in Bridge's API contract. */
 export const CONTRACT_PATHS: Readonly<Record<EndpointName, string>> = {
@@ -128,6 +131,9 @@ export const CONTRACT_PATHS: Readonly<Record<EndpointName, string>> = {
   approval_requests: '/v2/identity-access/approval-requests',
   approvals: '/v2/identity-access/approvals',
   approval_sign_in: '/v2/identity-access/apps/{appId}/approval-requests/sign-in',
+  device_authorization: '/v2/identity-access/apps/{appId}/device-authorization',
+  device_request: '/v2/identity-access/apps/{appId}/device/request',
+  sign_in_request_approval: '/v2/identity-access/sign-in-requests/approve',
 };
 
 export interface Route {
@@ -206,6 +212,11 @@ export const ROUTES = {
   recheckEmail: route('POST', 'recheck', '/email'),
   sessions: route('GET', 'sessions'),
   sessionEnd: route('DELETE', 'sessions', '/{sessionId}'),
+  // Sign-in on a device such as a TV, on the short-code sign-in (RFC 8628): the device asks for a code with its
+  // name; the app's own page opens the code the person typed, and the person approves it in their own session.
+  deviceAuthorization: route('POST', 'device_authorization'),
+  deviceRequest: route('POST', 'device_request'),
+  signInRequestApproval: route('POST', 'sign_in_request_approval'),
   // Events and logs: the audit log the person may read (their workspace's, or their own activity).
   activity: route('GET', 'events_and_logs', '/audit'),
   passkeys: route('GET', 'passkeys'),

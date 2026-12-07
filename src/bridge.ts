@@ -22,6 +22,7 @@ import { createSecurity } from './security.js';
 import { createLogout } from './logout.js';
 import { signInPlaceOf } from './sign-in-place.js';
 import { createSignIn } from './sign-in.js';
+import { createDeviceSignIn } from './device-sign-in.js';
 import { ROUTES } from './core/routes.js';
 import { call } from './core/http.js';
 import { packagesToSay } from './core/packages.js';
@@ -214,6 +215,7 @@ export function createBridge(options: BridgeOptions) {
   const emailChange = createEmailChange({ endpoints, fetch: fetchFn, session, ...(options.linkAddress === undefined ? {} : { linkAddress: options.linkAddress }) });
   const security = createSecurity({ issuer, endpoints, fetch: fetchFn, session, signUpStorage: options.signUpStorage ?? storage });
   const hosted = createHosted({ issuer, endpoints, fetch: fetchFn, storage: options.signUpStorage ?? storage, session });
+  const deviceSignIn = createDeviceSignIn({ endpoints, fetch: fetchFn, session });
   const defaultNavigate = (to: string): void => {
     if (typeof location !== 'undefined' && typeof location.assign === 'function') location.assign(to);
   };
@@ -426,6 +428,11 @@ export function createBridge(options: BridgeOptions) {
         hosted,
         /** Confirming it is you, for an action that wants a recent sign-in, without signing out. */
         recheck,
+        /**
+         * Sign-in on a device without a keyboard, such as a TV: `start({ name })` on the device gives the code,
+         * the address and `wait()`; `open(code)` on the app's own page lets the signed-in person approve it.
+         */
+        deviceSignIn,
         /** Changing the sign-in address: confirmed in the current inbox, then the new one (see `EmailChange`). */
         emailChange,
         workspaces: {
