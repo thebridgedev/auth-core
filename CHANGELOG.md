@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`team.workspace.restore()`.** An Owner restores the workspace while it waits to be deleted (its session's standing `deletion_scheduled`), then the session and the flags are renewed at once, so writes work again without signing out. Refused with `conflict` (409) when it does not wait. Calls `POST /v2/accounts/workspace/restore`; the test issuer serves it and `GET /v2/accounts/workspace`, with `scheduleDeletion(workspaceId)` to set it up (TBP-1165). New public name: to add to the naming table (TBP-840).
+- **`Workspace.deleteAt`.** When a workspace waiting to be deleted goes for good; null otherwise (TBP-1165).
+
 ## [1.0.0-alpha.22] - 2026-12-03
 
 ### Added
