@@ -4,6 +4,7 @@ import type { BillingFacts } from '../../billing.js';
 import { BridgeError, errorFromAnswer, isBridgeError } from '../../core/errors.js';
 import type { QuotaRead } from '../../quota.js';
 import type { QuotaUpdatedMessage } from '../../quota-events.js';
+import { memoryStorage } from '../../core/storage.js';
 import { clientOn, flush, issuerWithPeople, PASSWORD } from './helpers.js';
 
 const WS = '/workspace/';
@@ -209,6 +210,41 @@ describe('the lock is read by every person, and a caught 402 shows it at once', 
     expect(client.isLocked()).toBe(true);
     await client.signOut();
     expect(client.isLocked()).toBe(false);
+  });
+});
+
+describe('a page that opens signed in reads the lock once (TBP-1040)', () => {
+  const gateReads = (fake: ReturnType<typeof issuerWithPeople>['fake']) => fake.requests.filter((request) => request.path === '/v2/billing/payer/gate').length;
+
+  it('reads the lock once, not once for the restore and again for the start', async () => {
+    const { fake } = issuerWithPeople();
+    fake.setFacts({ status: 'past_due', access: 'blocked' });
+    const storage = memoryStorage();
+    const first = clientOn(fake, { storage });
+    await first.signIn.start({ email: 'alice@acme.test', password: PASSWORD });
+    await first.ready;
+    await flush();
+    const before = gateReads(fake);
+    const reloaded = clientOn(fake, { storage });
+    await reloaded.ready;
+    await until(() => reloaded.isLocked());
+    await flush();
+    expect(gateReads(fake) - before).toBe(1);
+    expect(reloaded.gateState()).toMatchObject({ locked: true, noticeState: 'dunning_exhausted' });
+  });
+
+  it('still reads the lock when the person signs in after the start, and again when Bridge says billing changed', async () => {
+    const { fake } = issuerWithPeople();
+    const client = clientOn(fake, { live: { websocket: fake.websocket as never } });
+    await client.ready;
+    await client.signIn.start({ email: 'alice@acme.test', password: PASSWORD });
+    await flush();
+    expect(gateReads(fake)).toBe(1);
+    fake.setFacts({ status: 'past_due', access: 'blocked' });
+    await until(() => client.live.status.get() === 'open');
+    notice(fake, 'billing.access_changed');
+    await until(() => client.isLocked());
+    expect(gateReads(fake)).toBe(2);
   });
 });
 

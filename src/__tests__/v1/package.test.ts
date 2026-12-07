@@ -87,6 +87,17 @@ describe('the package', () => {
     });
   });
 
+  it('states its Node range in engines, and the README says the same (TBP-825)', () => {
+    const engines = (pkg as { engines?: { node?: string } }).engines?.node;
+    expect(engines).toMatch(/^>=\d+\.\d+\.0$/);
+    const [, major, minor] = /^>=(\d+)\.(\d+)\.0$/.exec(engines as string) as RegExpExecArray;
+    const readme = readFileSync(join(root, 'README.md'), 'utf8');
+    expect(readme).toContain(`**Supported versions:** Node ${major}.${minor} or later (\`engines.node ${engines}\`)`);
+    // CI tests the oldest line the range allows (.github/workflows/supported-versions.yml).
+    const workflow = readFileSync(join(root, '.github', 'workflows', 'supported-versions.yml'), 'utf8');
+    expect(workflow).toMatch(new RegExp(`node:\\s*\\[\\s*'${major}'`));
+  });
+
   it('has no .npmrc', () => {
     expect(readdirSync(root)).not.toContain('.npmrc');
   });

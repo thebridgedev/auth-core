@@ -3,7 +3,7 @@ import { createBilling } from './billing.js';
 import { BillingGate, watchLock, type BillingGateState } from './billing-gate.js';
 import { Discovery, type DiscoveryOptions, type Endpoints, type IssuerMetadata } from './core/discovery.js';
 import { BridgeError } from './core/errors.js';
-import { platformFetch, type Fetch } from './core/http.js';
+import { platformFetch, withTimeout, type Fetch } from './core/http.js';
 import { defaultStorage, type BridgeStorage } from './core/storage.js';
 import { originOf, secureUrl } from './core/urls.js';
 import { Emitter, type Readable } from './core/util.js';
@@ -81,6 +81,11 @@ export interface BridgeOptions {
   readonly webauthn?: WebAuthnCeremonies;
   /** The fetch to call Bridge with. @default the platform fetch */
   readonly fetch?: Fetch;
+  /**
+   * How long the SDK waits for Bridge on each of its own calls before giving up with a `network` error. Not applied to
+   * the app's own API called through `bridge.fetch`. @default 10000
+   */
+  readonly timeoutMs?: number;
   /** Live updates. `false` turns them off. */
   readonly live?: LiveOptions | false;
   /** Fetch flag results as soon as the SDK is ready. @default true */
@@ -172,7 +177,7 @@ function afterReady<T extends object>(api: T, started: () => Promise<void>): T {
 export function createBridge(options: BridgeOptions) {
   if (typeof options?.issuer !== 'string' || options.issuer === '') throw new BridgeError('misconfigured', 'createBridge needs the issuer: the address from the app\'s settings in Bridge.');
   const issuer = options.issuer;
-  const fetchFn = options.fetch ?? platformFetch();
+  const fetchFn = withTimeout(options.fetch ?? platformFetch(), options.timeoutMs);
   const storage = options.storage ?? defaultStorage();
   const events = new Emitter<BridgeEvents>();
   const discovery = new Discovery(issuer, fetchFn, options.discovery);
@@ -189,7 +194,7 @@ export function createBridge(options: BridgeOptions) {
   });
   const onError = (error: unknown) => events.emit('error', error);
   // A 402 for a workspace locked for payment, caught anywhere the SDK or `bridge.fetch` sees one, shows the lock at once.
-  const watchedFetch = watchLock(fetchFn, (status) => gate.markLocked(status));
+  const watchedFetch = withTimeout(watchLock(fetchFn, (status) => gate.markLocked(status)), options.timeoutMs);
 
   const session = new Session({
     issuer,
@@ -293,7 +298,8 @@ export function createBridge(options: BridgeOptions) {
       started = true;
       events.emit('ready', { issuer });
       void quotas.refresh();
-      void gate.refresh();
+      // The restore's sign-in may have started this read already: one read per page load.
+      void gate.refreshUnlessRead();
       void live.start();
       void reportPackages();
     })().finally(() => {

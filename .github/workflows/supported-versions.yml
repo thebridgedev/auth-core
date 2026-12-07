@@ -1,0 +1,50 @@
+# Supported versions (TBP-825): auth-core 1.0 runs on Node 20.19 or later (engines.node) and on edge runtimes. Before every
+# publish, and on every pull request, it is built and unit-tested on the oldest and the newest Node line, and the packed
+# package is installed and each entry imported there. publish-pipeline.yml needs this workflow on a version tag.
+name: Supported versions
+
+on:
+  pull_request:
+    branches: [main, v1]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  node:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest line engines.node allows, and the newest LTS line.
+        node: ['20', '26']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install, build and unit-test
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+          npm test
+      - name: Install the packed package and import each entry
+        run: |
+          npm pack
+          mkdir -p ../packed-test && cd ../packed-test
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "$GITHUB_WORKSPACE"/nebulr-group-bridge-auth-core-*.tgz
+          node --input-type=module -e "
+            const entries = ['@nebulr-group/bridge-auth-core/server', '@nebulr-group/bridge-auth-core/server/node', '@nebulr-group/bridge-auth-core/verifier', '@nebulr-group/bridge-auth-core/i18n', '@nebulr-group/bridge-auth-core/testing'];
+            for (const entry of entries) { await import(entry); console.log('imported', entry); }
+            const { createBridgeServer } = await import('@nebulr-group/bridge-auth-core/server');
+            const { createFakeIssuer } = await import('@nebulr-group/bridge-auth-core/testing');
+            const issuer = createFakeIssuer();
+            const server = createBridgeServer({ issuer: issuer.issuer, fetch: issuer.fetch });
+            await server.ready;
+            await server.close();
+            console.log('server ready on Node', process.versions.node);
+          "

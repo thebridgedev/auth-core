@@ -14,7 +14,7 @@
  */
 import { Discovery, type Endpoints, type IssuerMetadata } from '../core/discovery.js';
 import { BridgeError } from '../core/errors.js';
-import { call, platformFetch, withoutRedirects, type Fetch } from '../core/http.js';
+import { call, platformFetch, withTimeout, withoutRedirects, type Fetch } from '../core/http.js';
 import { REVOCATION_LANES, ROUTES } from '../core/routes.js';
 import { randomId } from '../core/util.js';
 import { fallbackType, FlagSet, resultsOf, type Hint } from '../flags.js';
@@ -60,6 +60,11 @@ export interface BridgeServerOptions {
    */
   readonly audience?: string;
   readonly fetch?: Fetch;
+  /**
+   * How long each call to Bridge for flags and usage may take before it gives up with a `network` error (a write's
+   * workspace check then answers 503). The token checks keep their own 5 second limits. @default 10000
+   */
+  readonly timeoutMs?: number;
   /** How far behind the revocation list may fall before checks answer `unavailable`. @default 300000 (5 minutes) */
   readonly maxLagMs?: number;
   /** The tighter limit for `verify(..., { strict: true })`, for writes and sensitive actions. @default 90000 (90 seconds, as Bridge's own Access Layer) */
@@ -70,6 +75,12 @@ export interface BridgeServerOptions {
   readonly usageFlushMs?: number;
   /** How long `flags.forVisitor` keeps an answer for the same hints, so a busy public route does not ask Bridge each time. 0 asks every time. @default 10000 */
   readonly visitorFlagsTtlMs?: number;
+  /**
+   * How long `flags.forWorkspace` and `usage.quota(metric, { workspace })` keep an answer for the same workspace (and
+   * hints or metric), so a job that loops over workspaces does not ask Bridge each time. A change made in the dashboard
+   * shows after this time at the latest. 0 asks every time. @default 30000
+   */
+  readonly workspaceReadsTtlMs?: number;
   /** The most reports kept while Bridge cannot take them; past it, the oldest are dropped and logged. @default 10000 */
   readonly maxQueuedReports?: number;
   /**
@@ -283,9 +294,10 @@ export function createBridgeServer(options: BridgeServerOptions) {
   if (options.appKey && typeof window !== 'undefined' && typeof document !== 'undefined') {
     throw new BridgeError('misconfigured', 'createBridgeServer holds the app key and runs only on a server, never in a browser.');
   }
-  const fetchFn = options.fetch ?? platformFetch();
+  const givenFetch = options.fetch ?? platformFetch();
+  const fetchFn = withTimeout(givenFetch, options.timeoutMs);
   // The key set, the revocation lanes and key introspection are read only where the metadata says, never via a redirect.
-  const guardedFetch = withoutRedirects(fetchFn);
+  const guardedFetch = withoutRedirects(givenFetch);
   // 90 seconds, as Bridge's own Access Layer refuses writes; reads stay at 5 minutes (`maxLagMs`).
   const strictLagMs = options.strictLagMs ?? 90_000;
   const maxQueued = options.maxQueuedReports ?? 10_000;
@@ -498,6 +510,39 @@ export function createBridgeServer(options: BridgeServerOptions) {
     return answer;
   }
 
+  // Reads for one named workspace with the app key, from a server with no request in hand (a scheduled job, an admin
+  // task): kept briefly per workspace and hints (flags) or per workspace and metric (a limit). A failed read is never kept.
+  const workspaceTtlMs = options.workspaceReadsTtlMs ?? 30_000;
+  const workspaceAnswers = new Map<string, { until: number; answer: Promise<unknown> }>();
+  const MAX_WORKSPACE_ANSWERS = 500;
+
+  function keptForWorkspace<T>(cacheKey: string, read: () => Promise<T>): Promise<T> {
+    const now = Date.now();
+    const kept = workspaceAnswers.get(cacheKey);
+    if (kept !== undefined && kept.until > now) return kept.answer as Promise<T>;
+    const answer = read();
+    if (workspaceTtlMs > 0) {
+      workspaceAnswers.delete(cacheKey);
+      if (workspaceAnswers.size >= MAX_WORKSPACE_ANSWERS) workspaceAnswers.delete(workspaceAnswers.keys().next().value as string);
+      workspaceAnswers.set(cacheKey, { until: now + workspaceTtlMs, answer });
+      answer.catch(() => {
+        if (workspaceAnswers.get(cacheKey)?.answer === answer) workspaceAnswers.delete(cacheKey);
+      });
+    }
+    return answer;
+  }
+
+  /** The app key, for a read that names its workspace; a clear error when it is not configured. */
+  function appKeyFor(what: string): string {
+    if (options.appKey === undefined || options.appKey === '') throw new BridgeError('misconfigured', `${what} needs the app key: pass \`appKey\`.`);
+    return options.appKey;
+  }
+
+  function namedWorkspace(workspace: unknown): string {
+    if (typeof workspace !== 'string' || !WORKSPACE_ID.test(workspace)) throw new BridgeError('invalid', `"${String(workspace)}" is not a workspace id.`);
+    return workspace;
+  }
+
   // Counting usage.
   let queue: UsageReport[] = [];
   let dropped = 0;
@@ -672,6 +717,42 @@ export function createBridgeServer(options: BridgeServerOptions) {
     return { workspace: workspaceFor(actor, named), endpoints: await discovery.get(), apiKey: options.appKey };
   }
 
+  async function readQuota(workspace: string, metric: string, apiKey: string): Promise<QuotaSnapshot | null> {
+    const endpoints = await discovery.get();
+    const answer = await call<QuotaRead | null | undefined>(fetchFn, endpoints.url(ROUTES.usageQuota, { metric }), { method: 'GET', apiKey, headers: { 'Bridge-Workspace': workspace } });
+    return snapshotOf(metric, answer.body) ?? null;
+  }
+
+  /**
+   * A metric's quota for the caller's workspace, read now: what is used
+   * (open holds not counted), the limit, the policy (`hard` or `metered`)
+   * and the warning level. Null when the plan sets no limit on the
+   * metric. Needs the app key. Throws when Bridge cannot answer: a check
+   * that could not be made is not a yes.
+   */
+  function quota(actor: Actor, metric: string, quotaOptions?: { readonly workspace?: string }): Promise<QuotaSnapshot | null>;
+  /**
+   * A metric's quota for a named workspace, with no caller: for a scheduled
+   * job or an admin task. Read with the app key and `Bridge-Workspace`; a
+   * workspace of another app is refused by Bridge. Kept for
+   * `workspaceReadsTtlMs` per workspace and metric. Throws when Bridge
+   * cannot answer, and a failed read is never kept.
+   */
+  function quota(metric: string, quotaOptions: { readonly workspace: string }): Promise<QuotaSnapshot | null>;
+  async function quota(first: Actor | string, second?: string | { readonly workspace?: string }, third: { readonly workspace?: string } = {}): Promise<QuotaSnapshot | null> {
+    if (typeof first === 'string') {
+      const metric = first;
+      const apiKey = appKeyFor('Reading a limit');
+      if (!METRIC.test(metric)) throw new BridgeError('invalid', `"${metric}" is not a metric name: lower case, dot-separated, such as projects.`);
+      const named = (second as { readonly workspace?: string } | undefined)?.workspace;
+      if (named === undefined) throw new BridgeError('invalid', 'Name the workspace the limit is for: `quota(metric, { workspace })`.');
+      const workspace = namedWorkspace(named);
+      return keptForWorkspace(JSON.stringify(['quota', workspace, metric]), () => readQuota(workspace, metric, apiKey));
+    }
+    const { workspace, apiKey } = await usageCall(first, second as string, third.workspace);
+    return readQuota(workspace, second as string, apiKey);
+  }
+
   return {
     ready,
     /** What the issuer published. Available once `ready` resolves. */
@@ -730,6 +811,36 @@ export function createBridgeServer(options: BridgeServerOptions) {
        * Bridge not being reachable, gives an empty set: every flag gives its
        * fallback.
        */
+      /**
+       * One workspace's flag results, read with the app key and no incoming
+       * request: for a scheduled job or an admin task that serves many
+       * workspaces. The key is sent with `Bridge-Workspace`, so Bridge works
+       * the results out for that workspace's plan.
+       *
+       * The results are the app key's: rules on the workspace's plan and on
+       * the key's privileges apply; rules on a person (a role, a user, an
+       * email, a percentage by user) never match, as for any key.
+       *
+       * Bridge decides which workspaces the key reaches: a workspace of
+       * another app is refused by Bridge, and that refusal is thrown (a
+       * `BridgeError` with Bridge's status). When Bridge cannot answer, the
+       * gate fails closed: an empty set, so every flag gives its fallback.
+       * An answer is kept for `workspaceReadsTtlMs` per workspace and hints.
+       * Needs the app key.
+       */
+      async forWorkspace(workspace: string, hints: Readonly<Record<string, Hint>> = {}): Promise<FlagSet> {
+        const apiKey = appKeyFor("Reading a workspace's flags");
+        const named = namedWorkspace(workspace);
+        const cacheKey = JSON.stringify(['flags', named, Object.entries(hints).sort(([a], [b]) => (a < b ? -1 : 1))]);
+        try {
+          return await keptForWorkspace(cacheKey, () => readFlags({ apiKey, workspace: named }, hints));
+        } catch (error) {
+          if (error instanceof BridgeError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) throw error;
+          // Gates fail closed: every flag gives its fallback while Bridge cannot answer.
+          options.log?.("A workspace's flag results could not be read; every flag gives its fallback.", { workspace: named, error: error instanceof Error ? error.message : String(error) });
+          return new FlagSet();
+        }
+      },
       async forVisitor(hints: Readonly<Record<string, Hint>> = {}): Promise<FlagSet> {
         try {
           return await readVisitorFlags(hints);
@@ -857,18 +968,7 @@ export function createBridgeServer(options: BridgeServerOptions) {
           giveBack: () => finish(ROUTES.usageHoldGiveBack, true).then(() => undefined),
         };
       },
-      /**
-       * A metric's quota for the caller's workspace, read now: what is used
-       * (open holds not counted), the limit, the policy (`hard` or `metered`)
-       * and the warning level. Null when the plan sets no limit on the
-       * metric. Needs the app key. Throws when Bridge cannot answer: a check
-       * that could not be made is not a yes.
-       */
-      async quota(actor: Actor, metric: string, quotaOptions: { readonly workspace?: string } = {}): Promise<QuotaSnapshot | null> {
-        const { workspace, endpoints, apiKey } = await usageCall(actor, metric, quotaOptions.workspace);
-        const answer = await call<QuotaRead | null | undefined>(fetchFn, endpoints.url(ROUTES.usageQuota, { metric }), { method: 'GET', apiKey, headers: { 'Bridge-Workspace': workspace } });
-        return snapshotOf(metric, answer.body) ?? null;
-      },
+      quota,
       /** Sends what is counted now. Call it before a short-lived process ends. */
       flush,
       /** How many reports wait to be sent. */
