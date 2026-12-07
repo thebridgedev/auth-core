@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.0.0-alpha.25] - 2026-12-07
+
 ### Added
 
 - **Sign-in on a TV, a kiosk or a console (TBP-875): `deviceSignIn`.** On the device, `deviceSignIn.start({ name })` asks Bridge for a short code with the device's name ("Living room TV", 1 to 60 characters) and gives `code`, `url`, `urlWithCode` (for a QR code the app draws), `expiresAt`, `wait()` and `cancel()`. `wait()` polls as RFC 8628 says (its interval, five seconds more after `slow_down`) and resolves once the person approved and the device is signed in, the session kept as for any sign-in; it rejects with `cancelled` (denied) or `flow-expired` (expired or used). `page` points both addresses at the app's own code page instead of Bridge's hosted page. On the app's own approval page, `deviceSignIn.open(code)` gives the device's `name`, `approve()` and `deny()`, answered with the signed-in person's own token. Needs the app's short-code switch (Authentication › Tools); without it, `not-offered`. New public names: to add to the naming table (TBP-840): `deviceSignIn`, `DeviceSignInOptions`, `DeviceSignInStarted`, `DeviceSignInAsk`, `DEVICE_NAME_MAX`, `MySession`.
