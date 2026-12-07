@@ -6,7 +6,7 @@
 
 ### Fixed
 
-- **The MCP and CLI guide ships with the package.** `learning/` (the guide for an MCP endpoint and a CLI), `examples/` (the plain Node example) and `mcp/` (the agent guides) are now in the package, and the README has a section on the guard in MCP mode and the CLI helper that links to the guide at a public address. The guide installs from the `alpha` tag.
+- **The MCP and CLI guide ships with the package.** `learning/` (the guide for an MCP endpoint and a CLI), `examples/` (the plain Node example) and `mcp/` (the agent guides) are now in the package, and the README has a section on the guard in MCP mode and the CLI helper that links to the guide on Bridge's public guides (the `guides` branch of bridge-cli, read live by `bridge guide` and Bridge's MCP server). The guide installs from the `alpha` tag.
 
 ## [1.0.0-alpha.22] - 2026-12-03
 

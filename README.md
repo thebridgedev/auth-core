@@ -413,7 +413,7 @@ if (step.done) location.assign(handoffReturnUrl(request, step.code, bridge.issue
 
 Your app's users can reach it from an AI assistant, through your MCP endpoint, and from a terminal, through your own CLI, signed in with their app account. Put the guard in MCP mode in front of the endpoint (`bridgeMcpGuard` from `@nebulr-group/bridge-auth-core/server`, mounted with `bridgeMcpMiddleware` from `@nebulr-group/bridge-auth-core/server/node`), and use the CLI helper in your tool (`createBridgeCli` from `@nebulr-group/bridge-auth-core/cli`): browser sign-in, a private session store and renewal.
 
-The guide, step by step, ships in this package at `learning/mcp-and-cli/mcp-and-cli.md`, with a working example in `examples/mcp-cli-node`. Read it online at https://unpkg.com/@nebulr-group/bridge-auth-core@alpha/learning/mcp-and-cli/mcp-and-cli.md, or have your coding agent run `npx @nebulr-group/bridge-cli@alpha guide mcp-and-cli`.
+The guide, step by step: https://github.com/thebridgedev/bridge-cli/blob/guides/v1/auth-core/learning/mcp-and-cli/mcp-and-cli.md, on Bridge's public guides, always the current one. Your coding agent gets the same with `npx @nebulr-group/bridge-cli@alpha guide mcp-and-cli`, or Bridge's MCP server with `get_integration_guide` topic `mcp-and-cli`. A working example is in `examples/mcp-cli-node`, which also ships in this package.
 
 ## Errors
 

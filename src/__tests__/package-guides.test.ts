@@ -20,7 +20,8 @@ describe('the guides ship with the package', () => {
   });
 
   it('the README links to the MCP and CLI guide at a public address, and names the CLI command', () => {
-    expect(readme).toContain(`https://unpkg.com/${pkg.name}@alpha/${GUIDE}`);
+    // Bridge's public guides: one place, read live (the guides branch of bridge-cli).
+    expect(readme).toContain(`https://github.com/thebridgedev/bridge-cli/blob/guides/v1/auth-core/${GUIDE}`);
     expect(readme).toContain('npx @nebulr-group/bridge-cli@alpha guide mcp-and-cli');
     for (const name of ['bridgeMcpGuard', 'bridgeMcpMiddleware', 'createBridgeCli']) expect(readme).toContain(name);
   });
