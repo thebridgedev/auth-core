@@ -176,6 +176,38 @@ describe('billing: the payer, checkout and the portal', () => {
     expect(loads()).toBe(before + 1);
   });
 
+  it('@TBP-1016 reads the workspace\'s invoices and billing details, changes the buyer\'s details, and opens the card page with the return address', async () => {
+    const { fake } = issuerWithPeople();
+    const client = clientOn(fake, { billingReturn: () => 'https://app.test/subscription' });
+    await client.signIn.start({ email: 'alice@acme.test', password: PASSWORD });
+    const basis = { id: 'b1', period: { start: '2026-12-01T00:00:00.000Z', end: '2027-01-01T00:00:00.000Z' }, currency: 'EUR', total: 4900, status: 'open', issuer: null, issued: null };
+    fake.setInvoices([basis]);
+    await expect(client.billing.invoices()).resolves.toEqual([basis]);
+    await expect(client.billing.invoice('b1')).resolves.toEqual(basis);
+    await expect(client.billing.invoice('nope')).rejects.toMatchObject({ status: 404 });
+    fake.setBillingDetails({ paysBy: { method: 'card_pending', daysUntilDue: 30 } });
+    await expect(client.billing.details()).resolves.toMatchObject({ paysBy: { method: 'card_pending' } });
+    await expect(client.billing.updateDetails({ taxId: 'SE556677889901' })).resolves.toMatchObject({ taxId: 'SE556677889901' });
+    await expect(client.billing.cardSetup()).resolves.toEqual({ url: 'https://cards.bridge.test/setup' });
+    expect(fake.cardSetups).toEqual(['https://app.test/subscription']);
+  });
+
+  it('@TBP-819 lists the add-ons on offer, adds one with the return address, and takes it off to end with the period', async () => {
+    const { fake } = issuerWithPeople();
+    const client = clientOn(fake, { billingReturn: () => 'https://app.test/subscription' });
+    await client.signIn.start({ email: 'alice@acme.test', password: PASSWORD });
+    const hotline = { key: 'hotline', kind: 'addon', name: 'Phone hotline', description: '', archived: false, prices: [{ currency: 'EUR', interval: 'month', amount: 2900 }], features: [{ key: 'hotline', name: 'Phone hotline' }], limits: [] };
+    fake.setAddons([hotline, { ...hotline, key: 'setup', kind: 'one_time' }, { ...hotline, key: 'old', archived: true }]);
+    await expect(client.billing.addons()).resolves.toEqual([hotline]);
+    await expect(client.billing.addAddon('hotline')).resolves.toEqual({ status: 'changed' });
+    expect(fake.addonChanges).toEqual([{ product: 'hotline', quantity: 1, returnUrl: 'https://app.test/subscription' }]);
+    await expect(client.billing.state()).resolves.toMatchObject({ addons: [{ key: 'hotline', quantity: 1, endsAtPeriodEnd: false }] });
+    await expect(client.billing.removeAddon('hotline')).resolves.toEqual({ status: 'scheduled' });
+    expect(fake.addonChanges.at(-1)).toEqual({ product: 'hotline', quantity: 0, returnUrl: null });
+    await expect(client.billing.state()).resolves.toMatchObject({ addons: [{ key: 'hotline', endsAtPeriodEnd: true }] });
+    await expect(client.billing.addAddon('nope')).rejects.toMatchObject({ status: 404 });
+  });
+
   it('gives the billing portal address', async () => {
     const { client } = await aliceClient();
     await expect(client.billing.portal()).resolves.toEqual({ url: 'https://portal.bridge.test/session' });
