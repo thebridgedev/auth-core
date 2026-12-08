@@ -291,6 +291,8 @@ export const ROUTES = {
   // Whether the workspace is locked for payment: any person of it, whatever their role.
   payerGate: route('GET', 'billing', '/payer/gate'),
   payerUsage: route('GET', 'billing', '/payer/usage'),
+  // What this period's invoice comes to so far: the workspace's billing people (`billing:read`).
+  nextInvoice: route('GET', 'billing', '/payer/next-invoice'),
   payerPlan: route('POST', 'billing', '/payer/plan'),
   payerTrial: route('POST', 'billing', '/payer/trial'),
   payerCancel: route('POST', 'billing', '/payer/cancel'),
