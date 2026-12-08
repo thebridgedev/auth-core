@@ -5,6 +5,7 @@
 ### Added
 
 - **`SignInOptions.phoneSignIn`** (TBP-1216): how the app's sign-in page shows "Sign in with your phone" (`deviceSignIn` with a QR code): `option`, `only` or `link`; absent while the app has it off or from an older Bridge. Additive, type only. New public name in the naming table (TBP-840, To add).
+- **`server.require(request, { accept, featureFlag, public })`, the one server sign-in check.** It decides a route as bridge-nestjs 1.0 does, the reference for every Bridge backend: which credential counts (`jwt`, `api_token`, `any`), a key refused on a route no flag gates unless it is `public` (`403 KEY_ROUTE_NOT_OPEN`), the flag gate with the feature-refusal body (`403 FEATURE_OFF`, `402 FEATURE_NOT_IN_PLAN`), the workspace's refusals for a person's write (`402 BILLING_GATE_ENGAGED`, `403`) and `503` while Bridge cannot be checked. A refusal is thrown as `BridgeRefusal`, a `BridgeError` with the `body` and `headers` to answer and `response()`. `verify` and `check` stay as they are. Type `RequireOptions`.
 
 ## [1.0.0-alpha.26] - 2026-12-08
 

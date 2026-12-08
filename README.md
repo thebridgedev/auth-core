@@ -270,12 +270,29 @@ Missed notices are filled from history. Without a socket, the client polls.
 ## On your server
 
 ```ts
-import { createBridgeServer } from '@nebulr-group/bridge-auth-core/server';
+import { BridgeRefusal, createBridgeServer } from '@nebulr-group/bridge-auth-core/server';
 
 const bridge = createBridgeServer({ issuer: process.env.BRIDGE_ISSUER, appKey: process.env.BRIDGE_APP_KEY });
 
+// One call per route: who may call it, and the flag that gates it.
+export async function report(request: Request) {
+  try {
+    const caller = await bridge.require(request, { featureFlag: 'reports' });
+    // …
+  } catch (error) {
+    if (error instanceof BridgeRefusal) return error.response();
+    throw error;
+  }
+}
+```
+
+`require(request, { accept?, featureFlag?, public? })` checks the credential and answers exactly as every Bridge backend package does. `accept` is `jwt` (a person's or a job's token), `api_token` (a key) or `any` (the default; when both come, the token decides). A key gets in only where `featureFlag` gates the route and the flag is on for the key, or where the route is `public: true`; elsewhere it is refused with `403 KEY_ROUTE_NOT_OPEN`. A flag that is off answers `403 FEATURE_OFF` (or `402 FEATURE_NOT_IN_PLAN` when the plan is why), a person's write in a workspace locked for payment `402 BILLING_GATE_ENGAGED`, and while The Bridge cannot be checked `503` with `Retry-After`, never yes. A `BridgeRefusal` carries the status, body and headers; `response()` gives them as a `Response`. With `public: true` it resolves with null for a caller with no credential that checks out.
+
+The lower-level calls:
+
+```ts
 export async function handle(request: Request) {
-  const actor = await bridge.verify(request); // throws BridgeError: 401, or 503 while The Bridge cannot be checked
+  const actor = await bridge.verify(request); // the credential only: throws BridgeError, 401, or 503 while The Bridge cannot be checked
   // actor: { kind, id, personId, workspaceId, sessionId, appId, standing }
 
   // A person's token, or an API key (x-api-key) that Bridge evaluates for the key's privileges.
