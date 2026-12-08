@@ -5,6 +5,13 @@
     "commit": "3ae3237677faf6f006502f40d099c24316855be8",
     "note": "bridge-server feat/tbp-835-security: M42 + M43 + M45 merged (TBP-835)"
   },
+  "alsoFromNextInvoice": {
+    "commit": "bridge-server feat/tbp-1221-next-invoice 2971a1a2",
+    "note": "TBP-1221: the workspace's billing people read what this period's invoice comes to so far",
+    "endpoints": [
+      "GET /v2/billing/payer/next-invoice"
+    ]
+  },
   "alsoFromAddons": {
     "commit": "bridge-server feat/m56-promo-addons 3caee668",
     "note": "TBP-819: a person of the app reads the add-ons on offer (GET products), and the payer facts answer addons",
@@ -2354,6 +2361,16 @@
       "fields": [
         "plan"
       ]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/billing/payer/next-invoice",
+      "public": false,
+      "callers": [
+        "app_key",
+        "person"
+      ],
+      "fields": []
     },
     {
       "method": "GET",

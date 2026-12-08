@@ -67,6 +67,44 @@ export interface InvoiceLine {
   readonly discount?: { readonly percentOff: number | null; readonly amountOff: number | null } | null;
 }
 
+/** A line of the next invoice: an invoice line, and for usage above what is included its price per unit (minor units, may be a fraction) and what is included. */
+export interface NextInvoiceLine extends InvoiceLine {
+  readonly unitAmount?: string;
+  readonly included?: number;
+}
+
+/**
+ * A metric used past what the plan includes that nothing prices: a hard limit is never billed (`not_billed`); a metered
+ * one with no price per unit for it has none set (`no_price`).
+ */
+export interface UnpricedExtra {
+  readonly metric: string;
+  readonly name: string;
+  readonly extra: number;
+  readonly reason: 'not_billed' | 'no_price';
+}
+
+/**
+ * What this period's invoice comes to so far: the plan, each add-on and the usage above what is included, at the
+ * prices Billing charges (a deal's own prices and discounts applied), with the total and `billedOn`, the date the invoice is
+ * made (the end of the period). Amounts in the currency's minor units. Tax is in when Billing knows it (`tax.basisPoints`
+ * is a number); otherwise the total is before tax.
+ */
+export interface NextInvoice {
+  readonly basis: string | null;
+  readonly billedOn: string;
+  readonly period: { readonly start: string; readonly end: string };
+  readonly plan: string;
+  readonly currency: string;
+  readonly lines: readonly NextInvoiceLine[];
+  readonly dealDiscount: number;
+  readonly tax: { readonly basisPoints: number | null; readonly amount: number };
+  readonly subtotal: number;
+  readonly total: number;
+  readonly collection: 'card' | 'invoice';
+  readonly unpriced: readonly UnpricedExtra[];
+}
+
 /** Where an invoice basis is: not issued yet, issued, paid, overdue, given up, or void. */
 export type InvoiceStatus = 'open' | 'issued' | 'paid' | 'overdue' | 'given_up' | 'void';
 
@@ -297,6 +335,14 @@ export function createBilling(deps: BillingDeps) {
       changing(send<PlanChange>(ROUTES.payerAddon, { params: { product: key }, body: { ...returnTo(), ...choice, quantity: 1 } })),
     /** Takes an add-on off: a paid one ends at the end of the period (`scheduled`), and the facts say so until then. */
     removeAddon: (key: string) => changing(send<PlanChange>(ROUTES.payerAddon, { params: { product: key }, body: { quantity: 0 } })),
+    /**
+     * What this period's invoice comes to so far: plan, add-ons, usage above what is included, total and the date it is made;
+     * null when nothing is billed. Its billing people only (`billing:read`). Read it again when usage is counted to keep it live.
+     */
+    nextInvoice: async () => {
+      const read = await send<NextInvoice | null | ''>(ROUTES.nextInvoice);
+      return read !== null && typeof read === 'object' ? read : null;
+    },
     /** The workspace's invoices, newest first: its billing people only (`billing:read`). */
     invoices: () => send<Invoice[]>(ROUTES.invoices),
     /** One invoice basis, for its printable page or the issuer's PDF. */

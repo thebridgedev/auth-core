@@ -371,6 +371,8 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
   const portalReturns: (string | null)[] = [];
   // The workspace's invoices and billing details, and the card pages asked for.
   let invoices: Record<string, unknown>[] = [];
+  // What this period's invoice comes to so far: null until a test sets one.
+  let nextInvoice: Record<string, unknown> | null = null;
   let details: Record<string, unknown> = { email: null, name: null, country: null, address: null, taxId: null, invoiceEmail: null, trials: [], deal: null, paysBy: { method: 'card', cardAddedAt: null } };
   const cardSetups: (string | null)[] = [];
   // The add-ons on offer, and each add or remove asked for.
@@ -1746,6 +1748,7 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
       return json(200, { status: quantity === 0 ? 'scheduled' : 'changed' });
     }
     if (path === '/v2/billing/invoices' && method === 'GET') return json(200, invoices);
+    if (path === '/v2/billing/payer/next-invoice' && method === 'GET') return json(200, nextInvoice);
     const invoiceAt = /^\/v2\/billing\/invoices\/([^/]+)$/.exec(path);
     if (invoiceAt !== null && method === 'GET') {
       const found = invoices.find((each) => each['id'] === invoiceAt[1]);
@@ -2053,6 +2056,10 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
     planChoices,
     /** The return address each billing portal call carried (null: none). */
     portalReturns,
+    /** What this period's invoice comes to so far, as Bridge answers it (null: nothing is billed). */
+    setNextInvoice(given: Record<string, unknown> | null): void {
+      nextInvoice = given === null ? null : { ...given };
+    },
     /** The workspace's invoices, as Bridge answers them. */
     setInvoices(given: readonly Record<string, unknown>[]): void {
       invoices = [...given];

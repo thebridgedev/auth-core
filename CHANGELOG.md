@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **What the next invoice comes to so far (TBP-1221).** `billing.nextInvoice()` answers this period's invoice as Billing would make it now: the plan, each add-on and the usage above what is included at the prices Billing charges (a deal's prices and discounts applied), `subtotal`, `tax` (a rate when Billing knows one; otherwise the total is before tax), `total` and `billedOn`, the date the invoice is made; `unpriced` lists extras nothing prices (`not_billed` for a hard limit, `no_price` for a metered one without a price). Null when nothing is billed. Needs `billing:read` and a Bridge whose Billing answers `GET /v2/billing/payer/next-invoice`. Types `NextInvoice`, `NextInvoiceLine`, `UnpricedExtra`; the fake issuer's `setNextInvoice(estimate)`. New public names: in the naming table's "To add" (TBP-840).
+
 ## [1.0.0-alpha.26] - 2026-12-08
 
 ### Added

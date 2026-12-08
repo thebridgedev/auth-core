@@ -192,6 +192,33 @@ describe('billing: the payer, checkout and the portal', () => {
     expect(fake.cardSetups).toEqual(['https://app.test/subscription']);
   });
 
+  it('@TBP-1221 reads what this period\'s invoice comes to so far, and null when nothing is billed', async () => {
+    const { fake } = issuerWithPeople();
+    const client = clientOn(fake);
+    await client.signIn.start({ email: 'alice@acme.test', password: PASSWORD });
+    await expect(client.billing.nextInvoice()).resolves.toBeNull();
+    const estimate = {
+      basis: 'b1',
+      billedOn: '2027-01-08T00:00:00.000Z',
+      period: { start: '2026-12-08T00:00:00.000Z', end: '2027-01-08T00:00:00.000Z' },
+      plan: 'pro',
+      currency: 'EUR',
+      lines: [
+        { kind: 'plan', key: 'pro', name: 'Pro', quantity: 1, listAmount: 1000, amount: 1000 },
+        { kind: 'usage', key: 'qr.codes', name: 'QR codes', quantity: 2, listAmount: 200, amount: 200, unitAmount: '100', included: 3 },
+      ],
+      dealDiscount: 0,
+      tax: { basisPoints: null, amount: 0 },
+      subtotal: 1200,
+      total: 1200,
+      collection: 'card',
+      unpriced: [{ metric: 'tickets', name: 'Tickets', extra: 1, reason: 'not_billed' }],
+    };
+    fake.setNextInvoice(estimate);
+    await expect(client.billing.nextInvoice()).resolves.toEqual(estimate);
+    expect(fake.requests.some((request) => request.path === '/v2/billing/payer/next-invoice')).toBe(true);
+  });
+
   it('@TBP-819 lists the add-ons on offer, adds one with the return address, and takes it off to end with the period', async () => {
     const { fake } = issuerWithPeople();
     const client = clientOn(fake, { billingReturn: () => 'https://app.test/subscription' });
