@@ -31,20 +31,23 @@ One instance per process. It refuses to start in a browser with an app key, and 
 ## 2. Check who calls
 
 ```ts
-import { isBridgeError } from '@nebulr-group/bridge-auth-core/server';
+import { BridgeRefusal } from '@nebulr-group/bridge-auth-core/server';
 
 export async function handle(request: Request): Promise<Response> {
   let actor;
   try {
-    actor = await bridge.verify(request); // Authorization: Bearer <token>, or x-api-key
+    actor = await bridge.require(request, { featureFlag: 'reports' }); // Authorization: Bearer <token>, or x-api-key
   } catch (error) {
-    if (isBridgeError(error)) return Response.json(error.problem ?? { title: error.message }, { status: error.status ?? 401 });
+    if (error instanceof BridgeRefusal) return error.response();
     throw error;
   }
   // actor: { kind, id, personId, workspaceId, sessionId, appId, standing }
 }
 ```
 
+- `require(request, { accept?, featureFlag?, public? })` is the one sign-in check, the same in every Bridge package: it answers exactly as a NestJS backend does. `accept` is `jwt` (a person's or a job's token), `api_token` (a key) or `any` (the default; when both come, the token decides). `featureFlag` is the flag the route needs, and what lets a key in: a key on a route with no `featureFlag` that is not `public: true` gets `403 KEY_ROUTE_NOT_OPEN`. A flag that is off gives `403 FEATURE_OFF` (or `402 FEATURE_NOT_IN_PLAN` when the plan is why). `public: true` opens the route and gives null when no credential came.
+- A `BridgeRefusal` carries the status, body and headers to answer; `response()` gives them as a `Response`.
+- The lower-level calls: `bridge.verify(request)` checks the credential only, with no route rules.
 - `verify` throws a `BridgeError`: 401 for no or a bad credential, 503 while Bridge cannot be checked. A check that could not be made is never a yes.
 - `bridge.check(request)` is the same without throwing: `{ ok: true, actor }` or `{ ok: false, error }`.
 - **Revocation within seconds.** The server follows the app's revocation list: an ended session, a removed member or a revoked key is refused within seconds. For writes and sensitive actions pass `{ strict: true }` for a tighter limit (`strictLagMs`, 30 s by default).

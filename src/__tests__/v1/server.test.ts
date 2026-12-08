@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BridgeError } from '../../core/errors.js';
 import { VERSION } from '../../version.js';
-import { createBridgeServer, isLimitReached, quotaExceededBody, type BridgeServerOptions } from '../../server/index.js';
+import { BridgeRefusal, createBridgeServer, isLimitReached, quotaExceededBody, type BridgeServerOptions } from '../../server/index.js';
 import { APP, makeKeyRing, mint, type KeyRing } from '../verifier/fixtures.js';
 import { fakeRevocationList, makeLaneKey, type LaneKey } from '../verifier/revocation-fixtures.js';
 
@@ -881,5 +881,84 @@ describe('the packages a server runs (TBP-1048)', () => {
     await settled();
     expect(logged.filter((each) => each.includes('could not be said'))).toHaveLength(1);
     await failing.server.close();
+  });
+});
+
+describe('server.require (D3) against the real verifier: the person rows of the backend credentials reference (TBP-412)', () => {
+  const refusalOf = (pending: Promise<unknown>) => pending.then(() => null, (error: unknown) => error as BridgeRefusal);
+
+  it('a signed-in person on a gated route: the caller', async () => {
+    const { server, ring } = await setUp();
+    expect(await server.require(withBearer(await personToken(ring)), { featureFlag: 'reports' })).toMatchObject({ kind: 'person', id: 'usr-alice' });
+    await server.close();
+  });
+
+  it('a flag that is off: 403 FEATURE_OFF, the feature-refusal body', async () => {
+    const { server, ring } = await setUp({ flags: [{ key: 'reports', value: false, reason: 'TARGETING_MATCH' }] });
+    const refusal = await refusalOf(server.require(withBearer(await personToken(ring)), { featureFlag: 'reports' }));
+    expect(refusal).toBeInstanceOf(BridgeRefusal);
+    expect(refusal!.status).toBe(403);
+    expect(refusal!.body).toMatchObject({ code: 'FEATURE_OFF', flag: 'reports', message: "Feature flag 'reports' is not enabled" });
+    await server.close();
+  });
+
+  it('no credential: 401 with the message, open route: null', async () => {
+    const { server } = await setUp();
+    const refusal = await refusalOf(server.require({ headers: {} }));
+    expect(refusal!.status).toBe(401);
+    expect(refusal!.body['message']).toContain('needs a credential');
+    expect(refusal!.headers).toEqual({ 'WWW-Authenticate': 'Bearer' });
+    expect(await server.require({ headers: {} }, { public: true })).toBeNull();
+    await server.close();
+  });
+
+  it('a token past its expiry: 401 expired; on an open route it is ignored', async () => {
+    const { server, ring } = await setUp();
+    const expired = await mint(ring.app, { aid: APP, tid: 'ws-acme', sid: 'ses-1', wst: 'active', privileges: [], client_id: APP, auth_time: 1, jti: 'jti-old' }, { issuer: ISSUER, audience: AUDIENCE, subject: 'usr-alice', typ: 'at+jwt', issuedAt: Math.floor(Date.now() / 1000) - 3600, expiresIn: Math.floor(Date.now() / 1000) - 600 });
+    const refusal = await refusalOf(server.require(withBearer(expired)));
+    expect({ status: refusal!.status, code: refusal!.body['code'], message: refusal!.body['message'] }).toEqual({ status: 401, code: 'expired', message: 'The credential is not valid' });
+    expect(await server.require(withBearer(expired), { public: true })).toBeNull();
+    await server.close();
+  });
+
+  it('an ended session: 401 revoked, Access was taken away', async () => {
+    const { server, ring, list } = await setUp({ revocationIntervalMs: 20 });
+    const token = await personToken(ring);
+    await server.verify(withBearer(token));
+    await list.revoke('identity-access', { kind: 'session', id: 'ses-1' });
+    let refusal: BridgeRefusal | null = null;
+    for (let tries = 0; refusal === null && tries < 100; tries += 1) {
+      refusal = await refusalOf(server.require(withBearer(token)));
+      if (refusal === null) await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect({ status: refusal!.status, code: refusal!.body['code'], message: refusal!.body['message'] }).toEqual({ status: 401, code: 'revoked', message: 'Access was taken away' });
+    await server.close();
+  });
+
+  it('a write to a workspace locked for payment: 402 BILLING_GATE_ENGAGED; a read goes through', async () => {
+    const { server, ring } = await setUp({ flags: [ACTIVE, LOCKED, { key: 'reports', value: true, reason: 'STATIC' }] });
+    const token = await personToken(ring);
+    const refusal = await refusalOf(server.require({ ...withBearer(token), method: 'POST' }, { featureFlag: 'reports' }));
+    expect(refusal!.status).toBe(402);
+    expect(refusal!.body).toMatchObject({ code: 'BILLING_GATE_ENGAGED', reason: 'billing_locked', type: 'urn:bridge:problem:billing-locked' });
+    expect(await server.require({ ...withBearer(token), method: 'GET' }, { featureFlag: 'reports' })).toMatchObject({ kind: 'person' });
+    await server.close();
+  });
+
+  it('while Bridge cannot be checked: 503 with Retry-After, never yes', async () => {
+    const { server, ring } = await setUp({ metadataFailures: 1000 });
+    const refusal = await refusalOf(server.require(withBearer(await personToken(ring))));
+    expect(refusal!.status).toBe(503);
+    expect(refusal!.headers['Retry-After']).toBe('5');
+    expect((await refusal!.response().json()).message).toContain('cannot be checked right now');
+    await server.close();
+  });
+
+  it('a person on a route for keys only: 401, a key is needed', async () => {
+    const { server, ring } = await setUp();
+    const refusal = await refusalOf(server.require(withBearer(await personToken(ring)), { accept: 'api_token', featureFlag: 'reports' }));
+    expect(refusal!.status).toBe(401);
+    expect(refusal!.body['message']).toContain('needs a key');
+    await server.close();
   });
 });

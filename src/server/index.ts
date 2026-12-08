@@ -19,6 +19,7 @@ import { REVOCATION_LANES, ROUTES } from '../core/routes.js';
 import { randomId } from '../core/util.js';
 import { fallbackType, FlagSet, resultsOf, type Hint } from '../flags.js';
 import { packagesToSay } from '../core/packages.js';
+import { requireCaller, type RequireOptions } from './require.js';
 import { snapshotOf, type QuotaRead, type QuotaSnapshot } from '../quota.js';
 import {
   createCredentialVerifier,
@@ -753,7 +754,7 @@ export function createBridgeServer(options: BridgeServerOptions) {
     return readQuota(workspace, second as string, apiKey);
   }
 
-  return {
+  const api = {
     ready,
     /** What the issuer published. Available once `ready` resolves. */
     metadata: (): IssuerMetadata => {
@@ -761,6 +762,34 @@ export function createBridgeServer(options: BridgeServerOptions) {
       return metadata;
     },
     check,
+    /**
+     * The one server sign-in check: the caller, or the refusal, decided as bridge-nestjs 1.0 decides
+     * a route (the backend credentials reference). `accept` says which credential counts (`jwt`, `api_token`
+     * or `any`); `featureFlag` is the flag that must be on for the caller, and what lets a key in; `public: true` opens
+     * the route to callers with no credential. Throws a {@link BridgeRefusal}: 401 without a credential or with one that
+     * does not check out, 403 `KEY_ROUTE_NOT_OPEN` for a key on a route with no `featureFlag` that is not `public`, 403
+     * or 402 with the feature-refusal body when the flag is off, 402 or 403 for a person's write in a workspace that is
+     * locked or not active, and 503 while Bridge cannot be checked, never a yes. Answer it with `refusal.response()`.
+     *
+     * ```ts
+     * try {
+     *   const caller = await server.require(request, { featureFlag: 'reports' });
+     * } catch (error) {
+     *   if (error instanceof BridgeRefusal) return error.response();
+     *   throw error;
+     * }
+     * ```
+     *
+     * Resolves with null only for `public: true` and no credential that checks out. `verify` stays the low-level check.
+     */
+    async require(request: RequestLike, requireOptions: RequireOptions = {}): Promise<Actor | null> {
+      const { actor } = await requireCaller<Actor>(
+        { check, forRequest: (credentials, hints, forOptions) => api.flags.forRequest(credentials, hints, forOptions), forVisitor: () => api.flags.forVisitor() },
+        request,
+        requireOptions,
+      );
+      return actor;
+    },
     /** Checks the request's credential and returns its Actor, or throws a `BridgeError` (401, or 503 while Bridge cannot be checked). */
     async verify(request: RequestLike, verifyOptions: VerifyOptions = {}): Promise<Actor> {
       const result = await check(request, verifyOptions);
@@ -985,6 +1014,7 @@ export function createBridgeServer(options: BridgeServerOptions) {
       puller?.stop();
     },
   };
+  return api;
 }
 
 export type BridgeServer = ReturnType<typeof createBridgeServer>;
@@ -994,6 +1024,8 @@ export type { BridgeManagement, Change, EventQuery, EventResult, FlagFields, Man
 export { BridgeError, isBridgeError } from '../core/errors.js';
 export type { BridgeErrorKind } from '../core/errors.js';
 export { FlagSet } from '../flags.js';
+export { BridgeRefusal } from './require.js';
+export type { RequireOptions } from './require.js';
 export { DEFAULT_MANAGE_ROUTE, ENTITLEMENT_FLAG_PREFIX, entitlementFlag, isLimitReached, quotaExceededBody } from '../quota.js';
 export type { QuotaExceededBody, QuotaSnapshot } from '../quota.js';
 export type { LimitReached } from '../core/errors.js';
