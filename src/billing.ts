@@ -171,7 +171,8 @@ export interface BillingGateFacts {
 export interface UsageNumbers {
   readonly periodStart: string;
   readonly periodEnd: string;
-  readonly metrics: readonly { readonly metric: string; readonly used: number; readonly limit: number | null }[];
+  /** Each metric with its `name` in Bridge's catalog, when the developer gave it one. */
+  readonly metrics: readonly { readonly metric: string; readonly name?: string; readonly used: number; readonly limit: number | null }[];
 }
 
 /** What choosing a plan came to: done (or scheduled), or a checkout to send the person to. */

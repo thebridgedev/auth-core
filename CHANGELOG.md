@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **A metric's name (TBP-1208).** `QuotaSnapshot.label` is the name the developer gave the metric in Bridge (`bridge metric set <key> --name`) when Bridge sends one with the quota read, else the key as before; `billing.usage()` metrics carry `name` the same way. Needs a Bridge whose Billing sends the name; an older one keeps the key.
+
 ## [1.0.0-alpha.25] - 2026-12-07
 
 ### Added
