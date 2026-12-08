@@ -444,6 +444,12 @@ export interface SignInOptions {
   readonly emailConfirmation?: 'code' | 'link';
   /** What the sign-in form asks for: `username` on an app set to it; absent: the email. Codes and resets still go to the email. */
   readonly signInWith?: 'email' | 'username';
+  /**
+   * How the sign-in page shows "Sign in with your phone" (a code and a QR code, approved on the person's phone, as
+   * `deviceSignIn`): `option`, a button under the form (a TV-like screen opens on the code); `only`, the code with no
+   * form; `link`, not shown, reached only at the page's own address. Absent: the app has it off (or an older Bridge).
+   */
+  readonly phoneSignIn?: 'option' | 'only' | 'link';
   /** The second step, as the app sets it: whether it is on, the ways it allows, and how many days a device may be remembered. */
   readonly secondStep?: { readonly on: boolean; readonly methods: readonly SecondStepMethod[]; readonly rememberDeviceDays: number };
   /**

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`SignInOptions.phoneSignIn`** (TBP-1216): how the app's sign-in page shows "Sign in with your phone" (`deviceSignIn` with a QR code): `option`, `only` or `link`; absent while the app has it off or from an older Bridge. Additive, type only. New public name in the naming table (TBP-840, To add).
+
 ## [1.0.0-alpha.26] - 2026-12-08
 
 ### Added
