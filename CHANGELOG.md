@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.0.0-alpha.29] - 2026-12-09
+
+### Fixed
+
+- **`Plan.features` says what Bridge sends (TBP-1258).** Billing's plans answer gives each feature as `{ key, name }`; the type said only a list of keys or a map. The type now names `{ key, name }` first and keeps the two older shapes. Type only; nothing at run time changed. Code that treated an array of features as keys only now has to allow an object, which is what it always received.
+
 ## [1.0.0-alpha.28] - 2026-12-09
 
 ### Added

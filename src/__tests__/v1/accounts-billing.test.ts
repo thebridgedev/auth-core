@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { billingNotice, readCheckoutReturn, type BillingFacts } from '../../billing.js';
+import { billingNotice, readCheckoutReturn, type BillingFacts, type Plan } from '../../billing.js';
 import { checkoutSetupProblem } from '../../core/errors.js';
 import { clientOn, issuerWithPeople, PASSWORD } from './helpers.js';
 
@@ -175,6 +175,19 @@ describe('billing: the payer, checkout and the portal', () => {
     expect(paid.checkout.url).toMatch(/^https:\/\//);
     await expect(client.billing.confirmCheckout(paid.checkout.session)).resolves.toMatchObject({ plan: { key: 'pro' }, access: 'ok' });
     await expect(client.billing.state()).resolves.toMatchObject({ plan: { key: 'pro' } });
+  });
+
+  it("gives each plan's features as Bridge sends them, a key and a name (TBP-1258)", async () => {
+    const { client, fake } = await aliceClient();
+    const pro = { ...plans[1]!, features: [{ key: 'reports', name: 'Advanced reports' }, { key: 'sso', name: 'Single sign-on' }] };
+    // The type takes Bridge's shape as it is.
+    const typed: Plan = pro;
+    fake.setPlans([plans[0]!, typed]);
+    const answered = await client.billing.plans();
+    expect(answered.find((plan) => plan.key === 'pro')?.features).toEqual([
+      { key: 'reports', name: 'Advanced reports' },
+      { key: 'sso', name: 'Single sign-on' },
+    ]);
   });
 
   it('fetches flags again after a plan change, since rules may read the plan', async () => {

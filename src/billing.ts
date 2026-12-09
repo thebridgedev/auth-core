@@ -27,7 +27,14 @@ export interface Plan {
   readonly description: string | null;
   readonly archived: boolean;
   readonly prices: readonly Price[];
-  readonly features: readonly string[] | Readonly<Record<string, unknown>>;
+  /**
+   * The features the plan includes. Bridge answers each as `{ key, name }`: the key a flag's rule names, the name for
+   * a pricing card. A plain key or a map are older shapes, still allowed here.
+   */
+  readonly features:
+    | readonly { readonly key: string; readonly name: string }[]
+    | readonly string[]
+    | Readonly<Record<string, unknown>>;
   readonly limits: Readonly<Record<string, number | null>>;
   readonly trial: unknown;
   readonly free: boolean;
