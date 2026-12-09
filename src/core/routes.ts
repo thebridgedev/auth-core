@@ -335,6 +335,8 @@ export const ROUTES = {
   liveConnection: route('GET', 'live_connection'),
   // Which Bridge package and version runs: said once each time the client starts, with the person's token. Information only.
   packageSeen: route('POST', 'packages_seen'),
+  // The passkey association files for the app's registered native apps: public, next to the sign-in options.
+  passkeyFiles: route('GET', 'sign_in_options', '/passkey-files'),
 } as const satisfies Readonly<Record<string, Route>>;
 
 export type RouteName = keyof typeof ROUTES;

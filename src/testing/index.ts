@@ -373,6 +373,8 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
   let invoices: Record<string, unknown>[] = [];
   // What this period's invoice comes to so far: null until a test sets one.
   let nextInvoice: Record<string, unknown> | null = null;
+  // The passkey association files: none until a test sets them.
+  let passkeyFiles: Record<string, unknown> = { rpId: null, appleAppSiteAssociation: null, assetLinks: null };
   let details: Record<string, unknown> = { email: null, name: null, country: null, address: null, taxId: null, invoiceEmail: null, trials: [], deal: null, paysBy: { method: 'card', cardAddedAt: null } };
   const cardSetups: (string | null)[] = [];
   // The add-ons on offer, and each add or remove asked for.
@@ -948,6 +950,7 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
         signInRequests.set(id, { challenge: body['code_challenge'], redirectUri: body['redirect_uri'], state: body['state'], linkAddress: typeof body['link_address'] === 'string' ? body['link_address'] : `${origin}/sign-in/${appId}/`, expiresAt: now() + 10 * 60 * 1000, used: false });
         return json(201, { request: id, expires_in: 600 });
       }
+      if (route === '/sign-in-options/passkey-files' && method === 'GET') return json(200, passkeyFiles);
       if (route === '/sign-in-options' && method === 'GET') {
         let signOut: { readonly page: string | null; readonly origins: readonly string[] } | undefined;
         try {
@@ -2069,6 +2072,10 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
     planChoices,
     /** The return address each billing portal call carried (null: none). */
     portalReturns,
+    /** The passkey association files Bridge answers for the app's registered native apps. */
+    setPasskeyFiles(given: Record<string, unknown>): void {
+      passkeyFiles = { ...given };
+    },
     /** What this period's invoice comes to so far, as Bridge answers it (null: nothing is billed). */
     setNextInvoice(given: Record<string, unknown> | null): void {
       nextInvoice = given === null ? null : { ...given };

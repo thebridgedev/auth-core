@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`server.passkeyFiles()` (TBP-1247).** The two files the app's passkey domain serves so its own iPhone and Android apps may use its passkeys: Apple's `apple-app-site-association` (`webcredentials`) and Android's `assetlinks.json` (`get_login_creds`), with their exact contents, built by Bridge from the native apps registered in the dashboard (`rpId`, `appleAppSiteAssociation`, `assetLinks`; a file is null while no app of its platform is registered). Read from Bridge's public, app-scoped route, without the app key; an answer of another shape is no file. Types `PasskeyFiles`, `AppleAppSiteAssociation`, `AssetLink`. Needs a Bridge that answers `GET /v2/identity-access/apps/{appId}/sign-in-options/passkey-files`. New public names in the naming table's "To add" (TBP-840).
+
 ## [1.0.0-alpha.29] - 2026-12-09
 
 ### Fixed

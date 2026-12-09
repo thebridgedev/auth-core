@@ -20,6 +20,7 @@ import { randomId } from '../core/util.js';
 import { fallbackType, FlagSet, resultsOf, type Hint } from '../flags.js';
 import { packagesToSay } from '../core/packages.js';
 import { requireCaller, type RequireOptions } from './require.js';
+import { passkeyFilesOf, type PasskeyFiles } from './passkey-files.js';
 import { snapshotOf, type QuotaRead, type QuotaSnapshot } from '../quota.js';
 import {
   createCredentialVerifier,
@@ -1004,6 +1005,16 @@ export function createBridgeServer(options: BridgeServerOptions) {
       pending: () => queue.length,
     },
     /** How the revocation list is followed, for a health check. */
+    /**
+     * The files the app's passkey domain serves so its registered iPhone and Android apps may use its passkeys:
+     * Apple's `/.well-known/apple-app-site-association` and Android's `/.well-known/assetlinks.json`, with their exact
+     * contents, each null while no app of that platform is registered. Read from Bridge's public route, without the app
+     * key, on every call: keep it yourself for a few minutes. Throws when Bridge cannot answer.
+     */
+    async passkeyFiles(): Promise<PasskeyFiles> {
+      const endpoints = await discovery.get();
+      return passkeyFilesOf((await call<unknown>(fetchFn, endpoints.url(ROUTES.passkeyFiles), { method: 'GET' })).body);
+    },
     status(): RevocationListStatus | null {
       return puller?.status() ?? null;
     },
@@ -1025,6 +1036,7 @@ export { BridgeError, isBridgeError } from '../core/errors.js';
 export type { BridgeErrorKind } from '../core/errors.js';
 export { FlagSet } from '../flags.js';
 export { BridgeRefusal } from './require.js';
+export type { AppleAppSiteAssociation, AssetLink, PasskeyFiles } from './passkey-files.js';
 export type { RequireOptions } from './require.js';
 export { DEFAULT_MANAGE_ROUTE, ENTITLEMENT_FLAG_PREFIX, entitlementFlag, isLimitReached, quotaExceededBody } from '../quota.js';
 export type { QuotaExceededBody, QuotaSnapshot } from '../quota.js';
