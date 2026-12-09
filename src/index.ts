@@ -323,3 +323,7 @@ export type { BridgeDiscovery, BridgeTokenCheck } from './bridge-discovery.js';
 // TBP-918 — read a sign-in link's token from today's query or Bridge 2027's fragment.
 export { takeMagicLinkToken } from './magic-link-url.js';
 export { isCurrentWorkspace } from './workspace-match.js';
+// TBP-918 — PKCE for sign-in steps Bridge 2027 binds to the device (bridge-nextjs's
+// server-side hosted login keeps the verifier in a cookie with these).
+export { challengeOf, pkceVerifier, randomValue, startPkce } from './pkce.js';
+export type { PkceFlow } from './pkce.js';
