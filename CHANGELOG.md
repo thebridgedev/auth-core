@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.0.0-alpha.33] - 2026-12-09
+
+### Changed
+
+- **A refusal's `reason` from problem details (TBP-1274).** Bridge now names the cause of a refusal in the problem's `reason` (snake_case: `trial_used`, `no_payment_provider`, `no_provider_subscription`…) and says plain words in `detail`, instead of a code in front of the words ("trial-used: …"). `BridgeError.reason` now carries that `reason` for any problem-details refusal that sends one (it was null there); the message stays the `detail`. `checkoutSetupProblem` reads `no_return_url` / `return_url_not_registered` from `reason` first and still from the old prefix, so older servers keep working. Additive: nothing that was set before changes.
+
 ## [1.0.0-alpha.32] - 2026-12-09
 
 ### Added
