@@ -1662,6 +1662,19 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
       return json(200, { revoked: true });
     }
     if (path === '/v2/accounts/roles' && method === 'GET') return json(200, [{ key: 'OWNER', name: 'Owner', privileges: [] }, { key: 'MEMBER', name: 'Member', privileges: [] }].filter((role) => url.searchParams.get('assignable') !== 'true' || role.key !== 'OWNER'));
+    // The fake's people may assign Member; Owner only an Owner, as Bridge says it.
+    if (path === '/v2/accounts/assignable-roles' && method === 'GET') {
+      const owner = person.workspaces.find((w) => w.id === session.workspace)?.role === 'OWNER';
+      const self = url.searchParams.get('memberId') === `mem-${session.user}`;
+      const no = (reason: string) => ({ assignable: false, reason, reasonWithKeys: reason, missing: [] });
+      const yes = { assignable: true, reason: null, reasonWithKeys: null, missing: [] };
+      return json(200, {
+        roles: [
+          { key: 'OWNER', name: 'Owner', ...(self ? no("You can't change your own role") : owner ? yes : no('Only an Owner can make someone Owner')) },
+          { key: 'MEMBER', name: 'Member', ...(self ? no("You can't change your own role") : yes) },
+        ],
+      });
+    }
 
     if (path === '/v2/flags/ofrep/v1/evaluate/flags' && method === 'POST') {
       const etag = `"r${String(flagsRevision)}:${person.id}:${session.workspace ?? ''}"`;

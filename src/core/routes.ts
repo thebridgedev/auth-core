@@ -284,6 +284,8 @@ export const ROUTES = {
   inviteCreate: route('POST', 'accounts', '/invites'),
   inviteRevoke: route('DELETE', 'accounts', '/invites/{inviteId}'),
   roles: route('GET', 'accounts', '/roles'),
+  // Which roles the person may assign, and why not.
+  assignableRoles: route('GET', 'accounts', '/assignable-roles'),
 
   // Billing: the payer, the signed-in person's workspace.
   plans: route('GET', 'billing', '/plans'),

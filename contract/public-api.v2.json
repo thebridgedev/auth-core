@@ -95,6 +95,13 @@
       "DELETE /v2/accounts/me/memberships/{workspaceId}"
     ]
   },
+  "alsoFromMayGrant": {
+    "commit": "bridge-server feat/tbp-1252-may-grant 7e69d87b",
+    "note": "TBP-1252: which roles the signed-in person may assign, and why not",
+    "endpoints": [
+      "GET /v2/accounts/assignable-roles"
+    ]
+  },
   "endpoints": [
     {
       "method": "GET",
@@ -5503,6 +5510,16 @@
         "events",
         "url"
       ]
+    },
+    {
+      "method": "GET",
+      "path": "/v2/accounts/assignable-roles",
+      "public": false,
+      "callers": [
+        "app_key",
+        "person"
+      ],
+      "fields": []
     }
   ]
 }

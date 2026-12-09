@@ -203,6 +203,22 @@ export interface Role {
   readonly privileges: readonly string[];
 }
 
+/**
+ * One of the app's roles as the signed-in person may or may not assign it, with Bridge's reason when not. A
+ * screen shows exactly this, greyed with `reason`, and never works out who may assign what itself.
+ */
+export interface AssignableRole {
+  readonly key: string;
+  readonly name: string;
+  readonly assignable: boolean;
+  /** Why not, in plain words ("Admins can't grant: Manage billing", "Only an Owner can make someone Owner"); null when assignable. */
+  readonly reason: string | null;
+  /** The same, naming rights by key ("Admins can't grant: billing:manage"), for developers' screens; null when assignable. */
+  readonly reasonWithKeys: string | null;
+  /** The rights, by key, the person's role may not grant; empty when assignable or when the reason is another. */
+  readonly missing: readonly string[];
+}
+
 export interface Page {
   /** At most this many, 1 to 500. @default 100 */
   readonly limit?: number;
@@ -292,6 +308,12 @@ export function createAccounts(deps: AccountsDeps) {
       roles: {
         /** The app's roles. With `assignable`, only those the person may give. */
         list: (options: { readonly assignable?: boolean } = {}) => send<Role[]>(ROUTES.roles, { query: { assignable: options.assignable ? 'true' : undefined } }),
+        /**
+         * Every role, each said assignable or not by the signed-in person, and why not. With `memberId`, for that
+         * member: their own role is nobody's to change. Show the ones not assignable greyed, with `reason`.
+         */
+        forAssigning: async (options: { readonly memberId?: string } = {}) =>
+          (await send<{ roles: AssignableRole[] }>(ROUTES.assignableRoles, { query: { memberId: options.memberId } })).roles,
       },
     },
 

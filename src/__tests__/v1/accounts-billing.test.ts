@@ -80,6 +80,19 @@ describe('accounts: the person, workspaces and the team, over REST', () => {
     await expect(client.team.roles.list({ assignable: true })).resolves.toEqual([{ key: 'MEMBER', name: 'Member', privileges: [] }]);
   });
 
+  it('@TBP-1252 says which roles the person may assign and, for the rest, Bridge\'s reason; for one member too', async () => {
+    const { fake, bob } = issuerWithPeople();
+    const client = clientOn(fake);
+    await client.signIn.start({ email: 'bob@acme.test', password: PASSWORD, workspace: 'ws-acme' });
+    const roles = await client.team.roles.forAssigning();
+    expect(roles.find((each) => each.key === 'OWNER')).toEqual({ key: 'OWNER', name: 'Owner', assignable: false, reason: 'Only an Owner can make someone Owner', reasonWithKeys: 'Only an Owner can make someone Owner', missing: [] });
+    expect(roles.find((each) => each.key === 'MEMBER')).toMatchObject({ assignable: true, reason: null });
+    expect(fake.requests.some((request) => request.method === 'GET' && request.path === '/v2/accounts/assignable-roles')).toBe(true);
+    const own = await client.team.roles.forAssigning({ memberId: `mem-${bob.id}` });
+    expect(fake.requests.some((request) => request.path.startsWith('/v2/accounts/assignable-roles?memberId=mem-'))).toBe(true);
+    expect(own.every((each) => each.reason === "You can't change your own role")).toBe(true);
+  });
+
   it('never sends a token in a URL or a body', async () => {
     const { fake, client } = await aliceClient();
     await client.team.members.list();
