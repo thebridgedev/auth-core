@@ -919,7 +919,9 @@ export class RealtimeClient {
   private async fetchServerConfig(): Promise<RealtimeServerConfig> {
     const res = await this.cfg.fetchFn(`${this.cfg.apiBaseUrl}/realtime/config`, {
       method: 'GET',
-      headers: { 'x-api-key': this.cfg.apiKey },
+      // TBP-918: the app is named by x-app-id. An app id is no key: Bridge 2027
+      // refuses it as x-api-key, and today's bridge-api reads no header here.
+      headers: this.cfg.appId ? { 'x-app-id': this.cfg.appId } : {},
     });
     if (!res.ok) {
       throw new Error(`realtime config fetch failed: ${res.status}`);

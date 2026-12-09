@@ -203,3 +203,116 @@ describe('PKCE for device-bound steps (TBP-918)', () => {
     expect(getTenantUserId(`x.${b64({ sub: 'tu1' })}.y`)).toBe('tu1');
   });
 });
+
+// ── Round 2 (TBP-918 end-to-end run) ─────────────────────────────────────────
+
+import { refreshThresholdMs } from '../token-utils.js';
+import { takeMagicLinkToken } from '../magic-link-url.js';
+import { isCurrentWorkspace } from '../workspace-match.js';
+import { DirectAuthService } from '../direct-auth.js';
+import { FeatureFlagService } from '../feature-flag-service.js';
+import type { ResolvedConfig } from '../types.js';
+
+const silent = { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} } as never;
+const configFor = (apiBaseUrl: string): ResolvedConfig =>
+  ({
+    appId: APP,
+    apiBaseUrl,
+    hostedUrl: 'https://hosted.example.com',
+    authBaseUrl: `${apiBaseUrl}/auth`,
+    callbackUrl: '',
+    defaultRedirectRoute: '/',
+    loginRoute: '/login',
+    teamManagementUrl: '',
+    storage: { get: () => null, set: () => {}, remove: () => {} },
+    debug: false,
+  }) as unknown as ResolvedConfig;
+
+const fakeJwt = (claims: Record<string, unknown>) => `x.${btoa(JSON.stringify(claims)).replace(/=+$/, '')}.y`;
+const lastCall = () => fetchMock.mock.calls.at(-1) as [string, RequestInit];
+
+describe('refresh lead time follows the token\'s lifetime', () => {
+  const now = Math.floor(Date.now() / 1000);
+  it('is a fifth of a short lifetime, 5 minutes at most and 30 seconds at least', () => {
+    expect(refreshThresholdMs(fakeJwt({ iat: now, exp: now + 300 }))).toBe(60_000);
+    expect(refreshThresholdMs(fakeJwt({ iat: now, exp: now + 3600 }))).toBe(300_000);
+    expect(refreshThresholdMs(fakeJwt({ iat: now, exp: now + 60 }))).toBe(30_000);
+    expect(refreshThresholdMs(fakeJwt({ exp: now + 300 }))).toBe(300_000);
+  });
+});
+
+describe('sign-in link token from the address', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  function stubWindow(search: string, hash: string) {
+    const replaced: string[] = [];
+    vi.stubGlobal('window', { location: { pathname: '/login', search, hash }, history: { replaceState: (_s: unknown, _t: string, url: string) => replaced.push(url) } });
+    return replaced;
+  }
+  it('reads today\'s query and Bridge 2027\'s fragment, and takes either off the address', () => {
+    let replaced = stubWindow('?bridge_magic_link_token=t1&x=1', '');
+    expect(takeMagicLinkToken()).toBe('t1');
+    expect(replaced).toEqual(['/login?x=1']);
+    replaced = stubWindow('?x=1', '#bridge=magic-link&token=t2');
+    expect(takeMagicLinkToken()).toBe('t2');
+    expect(replaced).toEqual(['/login?x=1']);
+    replaced = stubWindow('', '#other=1');
+    expect(takeMagicLinkToken()).toBeNull();
+    expect(replaced).toEqual([]);
+  });
+});
+
+describe('the current workspace', () => {
+  it('matches by workspace id when both sides know it, else by id as today', () => {
+    const ws = (id: string, tenant: string) => ({ id, tenant: { id: tenant, name: '', logo: '' } });
+    expect(isCurrentWorkspace(ws('w1', 'w1'), { id: 'user1', tenant: { id: 'w1', name: '' } })).toBe(true);
+    expect(isCurrentWorkspace(ws('w2', 'w2'), { id: 'user1', tenant: { id: 'w1', name: '' } })).toBe(false);
+    expect(isCurrentWorkspace(ws('tu1', 't1'), { id: 'tu1' })).toBe(true);
+    expect(isCurrentWorkspace(ws('tu1', 't1'), null)).toBe(false);
+  });
+});
+
+describe('sign-in steps name the app', () => {
+  it('workspace switch sends client_id and the refresh token; a link\'s redemption sends the app', async () => {
+    fetchMock.mockImplementationOnce(async () => Response.json({ access_token: 'a', refresh_token: 'r', id_token: 'i' }));
+    await new DirectAuthService(configFor(API), silent).switchWorkspace('at', 'w2', 'rt');
+    expect(JSON.parse(String(lastCall()[1].body))).toMatchObject({ client_id: APP, refresh_token: 'rt', targetTenantUserId: 'w2' });
+    fetchMock.mockImplementationOnce(async () => Response.json({}));
+    await new DirectAuthService(configFor(API), silent).authenticateWithMagicLinkToken('t');
+    expect(JSON.parse(String(lastCall()[1].body))).toMatchObject({ token: 't', appId: APP });
+    expect(new Headers(lastCall()[1].headers).get('x-app-id')).toBe(APP);
+  });
+
+  it('sends the passkey setup verifier in a POST body to Bridge 2027, never in the URL; today\'s GET stays', async () => {
+    const direct = new DirectAuthService(configFor(API), silent);
+    await direct.requestPasskeySetupLink('a@example.com').catch(() => undefined);
+    await direct.getPasskeyRegistrationOptions('setup').catch(() => undefined);
+    let [url, init] = lastCall();
+    expect(url).toBe(`${API}/auth/passkeys/registration-options`);
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(String(init.body))).toMatchObject({ passkeySetupToken: 'setup', code_verifier: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
+    // Today's bridge-api publishes no discovery document: today's GET, with no verifier anywhere.
+    const legacy = new DirectAuthService(configFor('https://legacy.example.com'), silent);
+    await legacy.requestPasskeySetupLink('a@example.com').catch(() => undefined);
+    await legacy.getPasskeyRegistrationOptions('setup').catch(() => undefined);
+    [url, init] = lastCall();
+    expect(init.method).toBe('GET');
+    expect(url).not.toContain('code_verifier');
+  });
+});
+
+describe('flag reads carry the token where each Bridge takes it', () => {
+  it('Bridge 2027: as Authorization, not in the body; today\'s: in the body', async () => {
+    const onNew = new FeatureFlagService(configFor(API), () => ({ accessToken: 'tok', refreshToken: 'r', idToken: 'i' }), silent);
+    fetchMock.mockImplementation(async (input: string | URL | Request) => (String(input) === DISCOVERY ? Response.json(doc()) : Response.json({ flags: [] })));
+    await onNew.loadAll();
+    let [, init] = lastCall();
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer tok');
+    expect(JSON.parse(String(init.body))).toEqual({});
+    const onToday = new FeatureFlagService(configFor('https://legacy2.example.com'), () => ({ accessToken: 'tok', refreshToken: 'r', idToken: 'i' }), silent);
+    fetchMock.mockImplementation(async (input: string | URL | Request) => (String(input).includes('openid-configuration') ? new Response('', { status: 404 }) : Response.json({ flags: [] })));
+    await onToday.loadAll();
+    [, init] = lastCall();
+    expect(new Headers(init.headers).get('Authorization')).toBeNull();
+    expect(JSON.parse(String(init.body))).toEqual({ accessToken: 'tok' });
+  });
+});

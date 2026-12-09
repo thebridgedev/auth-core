@@ -1,5 +1,6 @@
 import { httpFetch } from './http.js';
 import { pkceVerifier, startPkce } from './pkce.js';
+import { sharedDiscovery } from './bridge-discovery.js';
 import type { Logger } from './logger.js';
 import type {
   AuthConfigResponse,
@@ -144,7 +145,7 @@ export class DirectAuthService {
     const url = `${this.config.authBaseUrl}/token/workspace-switch`;
     const data = await httpFetch<DirectTokenResponse>(url, {
       method: 'POST',
-      body: { accessToken, targetTenantUserId, ...(refreshToken ? { refresh_token: refreshToken } : {}) },
+      body: { accessToken, targetTenantUserId, client_id: this.config.appId, ...(refreshToken ? { refresh_token: refreshToken } : {}) },
     }, this.logger);
 
     return {
@@ -222,7 +223,8 @@ export class DirectAuthService {
     const url = `${this.config.authBaseUrl}/magic-link/authenticate`;
     return httpFetch<AuthResult>(url, {
       method: 'POST',
-      body: { token, ...this.verifier('magic-link', true) },
+      body: { token, appId: this.config.appId, ...this.verifier('magic-link', true) },
+      headers: { 'x-app-id': this.config.appId },
     }, this.logger);
   }
 
@@ -279,12 +281,22 @@ export class DirectAuthService {
   }
 
   async getPasskeyRegistrationOptions(token: string): Promise<PasskeyRegistrationOptions> {
-    const verifier = pkceVerifier(this.config.appId, 'passkey-setup');
-    const url = `${this.config.authBaseUrl}/passkeys/registration-options?passkeySetupToken=${encodeURIComponent(token)}${verifier ? `&code_verifier=${encodeURIComponent(verifier)}` : ''}`;
-    const options = await httpFetch<PasskeyRegistrationOptions>(url, {
-      method: 'GET',
-      headers: { 'x-app-id': this.config.appId },
-    }, this.logger);
+    // TBP-918: the PKCE verifier is a secret, so it never goes in the URL. Bridge
+    // 2027 (which publishes the app's discovery document) is asked with a POST
+    // carrying it in the body; today's bridge-api keeps today's GET, which needs none.
+    const pending = pkceVerifier(this.config.appId, 'passkey-setup');
+    const verifier = pending && (await sharedDiscovery.get(this.config.apiBaseUrl, this.config.appId)) ? pending : undefined;
+    const options = verifier
+      ? await httpFetch<PasskeyRegistrationOptions>(`${this.config.authBaseUrl}/passkeys/registration-options`, {
+          method: 'POST',
+          headers: { 'x-app-id': this.config.appId },
+          body: { passkeySetupToken: token, code_verifier: verifier, appId: this.config.appId },
+        }, this.logger)
+      : await httpFetch<PasskeyRegistrationOptions>(
+          `${this.config.authBaseUrl}/passkeys/registration-options?passkeySetupToken=${encodeURIComponent(token)}`,
+          { method: 'GET', headers: { 'x-app-id': this.config.appId } },
+          this.logger,
+        );
     this._registrationChallengeToken = typeof options?.sdkChallengeToken === 'string' ? options.sdkChallengeToken : undefined;
     return options;
   }

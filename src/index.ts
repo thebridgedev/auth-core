@@ -93,7 +93,7 @@ export {
 export { LocalStorageAdapter, MemoryAdapter } from './token-storage.js';
 
 // Utilities
-export { decodeJwtPayload, getTokenExpiry, isTokenExpired, shouldRefreshNow } from './token-utils.js';
+export { decodeJwtPayload, getTokenExpiry, isTokenExpired, refreshThresholdMs, shouldRefreshNow } from './token-utils.js';
 
 // Management API (API-key authenticated)
 export { BridgeManagement } from './management/index.js';
@@ -319,3 +319,7 @@ export {
   verifyBridgeIdToken,
 } from './bridge-discovery.js';
 export type { BridgeDiscovery, BridgeTokenCheck } from './bridge-discovery.js';
+
+// TBP-918 — read a sign-in link's token from today's query or Bridge 2027's fragment.
+export { takeMagicLinkToken } from './magic-link-url.js';
+export { isCurrentWorkspace } from './workspace-match.js';

@@ -1,5 +1,5 @@
 import type { Logger } from './logger.js';
-import { getTenantId, getTenantUserId, getTokenExpiry, shouldRefreshNow } from './token-utils.js';
+import { getTenantId, getTenantUserId, getTokenExpiry, refreshThresholdMs, shouldRefreshNow } from './token-utils.js';
 import type { SessionStalePayload, TokenSet, TokenStorage } from './types.js';
 
 const MIN_CHECK_INTERVAL = 10_000; // 10 seconds
@@ -173,8 +173,8 @@ export class TokenManager {
       return;
     }
 
-    // 5 min threshold
-    const checkIn = Math.max(exp - Date.now() - 5 * 60 * 1000, MIN_CHECK_INTERVAL);
+    // 5 min before expiry, or a fifth of a short token's lifetime (TBP-918)
+    const checkIn = Math.max(exp - Date.now() - refreshThresholdMs(accessToken), MIN_CHECK_INTERVAL);
     this.refreshTimer = setTimeout(() => this.doRefresh(), checkIn);
   }
 

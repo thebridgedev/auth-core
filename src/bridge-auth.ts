@@ -13,7 +13,7 @@ import { createRouteGuard } from './route-guard.js';
 import { SsoPopupManager } from './sso-popup.js';
 import { TokenManager } from './token-manager.js';
 import { httpFetch } from './http.js';
-import { decodeJwtPayload } from './token-utils.js';
+import { getTenantId, decodeJwtPayload } from './token-utils.js';
 import type { AuthJwtClaims } from './flags/attribute-providers.js';
 import { UsageReporter, type QueueStatus } from './usage/usage-reporter.js';
 import { reconcileQuotasAfterReport } from './billing/use-bridge.js';
@@ -499,7 +499,12 @@ export class BridgeAuth {
   async getProfile(): Promise<Profile | null> {
     const tokens = this.tokenManager.getTokens();
     if (!tokens?.idToken) return null;
-    const profile = await this.profileService.verifyAndDecode(tokens.idToken);
+    let profile = await this.profileService.verifyAndDecode(tokens.idToken);
+    // TBP-918: Bridge 2027's ID token names no workspace; the access token's `tid` does.
+    if (profile && !profile.tenant) {
+      const tid = getTenantId(tokens.accessToken);
+      if (tid) profile = { ...profile, tenant: { id: tid, name: '' } };
+    }
     this.emitter.emit('auth:profile', profile);
     return profile;
   }

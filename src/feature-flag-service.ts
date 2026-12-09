@@ -1,4 +1,5 @@
 import { httpFetch } from './http.js';
+import { sharedDiscovery } from './bridge-discovery.js';
 import type { Logger } from './logger.js';
 import type { ResolvedConfig, TokenSet } from './types.js';
 import type { FlagOffReason } from './flags/evaluator.js';
@@ -42,11 +43,11 @@ export class FeatureFlagService {
     const tokens = this.getTokens();
     const accessToken = tokens?.accessToken;
     const url = `${this.config.apiBaseUrl}/cloud-views/flags/bulkEvaluate/${this.config.appId}`;
-    const body = accessToken ? { accessToken } : {};
+    const { body, headers } = await this.credentials(accessToken);
 
     const data = await httpFetch<{
       flags: Array<{ flag: string; evaluation?: { enabled: boolean; reason?: string; feature?: string } }>;
-    }>(url, { method: 'POST', body }, this.logger);
+    }>(url, { method: 'POST', body, headers }, this.logger);
 
     const reasons: Record<string, FlagOffExplanation> = {};
     this.cachedFlags = data.flags.reduce(
@@ -105,6 +106,17 @@ export class FeatureFlagService {
    * Deliberately does NOT refetch: guards evaluate on navigation, so the
    * refetch happens exactly when it is needed rather than on every push.
    */
+  /**
+   * TBP-918 — where the person's token goes. Bridge 2027 (which publishes the
+   * app's discovery document) takes it as `Authorization: Bearer` and refuses it
+   * in the body; today's bridge-api reads it from the body only.
+   */
+  private async credentials(accessToken: string | undefined): Promise<{ body: Record<string, unknown>; headers: Record<string, string> }> {
+    if (!accessToken) return { body: {}, headers: {} };
+    const on2027 = (await sharedDiscovery.get(this.config.apiBaseUrl, this.config.appId)) !== null;
+    return on2027 ? { body: {}, headers: { Authorization: `Bearer ${accessToken}` } } : { body: { accessToken }, headers: {} };
+  }
+
   invalidate(): void {
     this.lastFetchTime = 0;
   }
@@ -113,12 +125,12 @@ export class FeatureFlagService {
     const tokens = this.getTokens();
     const accessToken = tokens?.accessToken;
     const url = `${this.config.apiBaseUrl}/cloud-views/flags/evaluate/${this.config.appId}/${flag}`;
-    const body = accessToken ? { accessToken } : {};
+    const { body, headers } = await this.credentials(accessToken);
 
     try {
       const data = await httpFetch<{ enabled: boolean; reason?: string; feature?: string }>(
         url,
-        { method: 'POST', body },
+        { method: 'POST', body, headers },
         this.logger,
       );
       this.cachedFlags[flag] = data.enabled ?? false;
