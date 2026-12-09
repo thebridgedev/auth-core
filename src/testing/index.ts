@@ -1668,14 +1668,23 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
     // The fake's people may assign Member; Owner only an Owner, as Bridge says it.
     if (path === '/v2/accounts/assignable-roles' && method === 'GET') {
       const owner = person.workspaces.find((w) => w.id === session.workspace)?.role === 'OWNER';
-      const self = url.searchParams.get('memberId') === `mem-${session.user}`;
+      const memberId = url.searchParams.get('memberId');
+      const self = memberId === `mem-${session.user}`;
       const no = (reason: string) => ({ assignable: false, reason, reasonWithKeys: reason, missing: [] });
       const yes = { assignable: true, reason: null, reasonWithKeys: null, missing: [] };
+      // For one member, what the person may do to them; only an Owner acts on an Owner, nobody on themselves.
+      const target = memberId === null ? undefined : people.get(memberId.replace(/^mem-/, ''))?.workspaces.find((w) => w.id === session.workspace);
+      const onOwner = target?.role === 'OWNER' && !owner ? 'Only an Owner can change, suspend or remove an Owner' : null;
+      const act = (reason: string | null) => (reason === null ? { allowed: true, reason: null, reasonWithKeys: null } : { allowed: false, reason, reasonWithKeys: reason });
+      const actions = memberId === null ? undefined : self
+        ? { role: act("You can't change your own role"), suspend: act("You can't suspend or resume yourself"), remove: act('To remove yourself, use Leave workspace') }
+        : { role: act(onOwner), suspend: act(onOwner), remove: act(onOwner) };
       return json(200, {
         roles: [
-          { key: 'OWNER', name: 'Owner', ...(self ? no("You can't change your own role") : owner ? yes : no('Only an Owner can make someone Owner')) },
-          { key: 'MEMBER', name: 'Member', ...(self ? no("You can't change your own role") : yes) },
+          { key: 'OWNER', name: 'Owner', ...(self ? no("You can't change your own role") : onOwner !== null ? no(onOwner) : owner ? yes : no('Only an Owner can make someone Owner')) },
+          { key: 'MEMBER', name: 'Member', ...(self ? no("You can't change your own role") : onOwner !== null ? no(onOwner) : yes) },
         ],
+        ...(actions === undefined ? {} : { actions }),
       });
     }
 

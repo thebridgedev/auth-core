@@ -93,6 +93,21 @@ describe('accounts: the person, workspaces and the team, over REST', () => {
     expect(own.every((each) => each.reason === "You can't change your own role")).toBe(true);
   });
 
+  it('@TBP-1253 says what the person may do to one member, and why not: nobody acts on themselves, only an Owner on an Owner', async () => {
+    const { fake, alice, bob } = issuerWithPeople();
+    const client = clientOn(fake);
+    await client.signIn.start({ email: 'bob@acme.test', password: PASSWORD, workspace: 'ws-acme' });
+    const onSelf = await client.team.members.actions(`mem-${bob.id}`);
+    expect(onSelf).toEqual({
+      role: { allowed: false, reason: "You can't change your own role", reasonWithKeys: "You can't change your own role" },
+      suspend: { allowed: false, reason: "You can't suspend or resume yourself", reasonWithKeys: "You can't suspend or resume yourself" },
+      remove: { allowed: false, reason: 'To remove yourself, use Leave workspace', reasonWithKeys: 'To remove yourself, use Leave workspace' },
+    });
+    const onOwner = await client.team.members.actions(`mem-${alice.id}`);
+    expect(onOwner.remove).toEqual({ allowed: false, reason: 'Only an Owner can change, suspend or remove an Owner', reasonWithKeys: 'Only an Owner can change, suspend or remove an Owner' });
+    expect(fake.requests.some((request) => request.method === 'GET' && request.path === `/v2/accounts/assignable-roles?memberId=mem-${alice.id}`)).toBe(true);
+  });
+
   it('never sends a token in a URL or a body', async () => {
     const { fake, client } = await aliceClient();
     await client.team.members.list();

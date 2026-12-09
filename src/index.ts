@@ -45,7 +45,7 @@ export type { DeviceSignInAsk, DeviceSignInOptions, DeviceSignInStarted } from '
 export type { HostedStartOptions, InitiatedSignIn } from './hosted.js';
 
 export { USER_LANGUAGES } from './accounts.js';
-export type { ActivityEvent, ActivityPage, ActivityScope, Approval, Invite, Me, MeUpdate, Member, MemberUpdate, MySession, MyWorkspace, Page, ProfileField, Role, AssignableRole, UserLanguage, Workspace, WorkspaceUpdate } from './accounts.js';
+export type { ActivityEvent, ActivityPage, ActivityScope, Approval, Invite, Me, MeUpdate, Member, MemberUpdate, MySession, MyWorkspace, Page, ProfileField, Role, AssignableRole, MemberAction, MemberActions, UserLanguage, Workspace, WorkspaceUpdate } from './accounts.js';
 export { FlagSet, STANDARD_FLAGS } from './flags.js';
 export type { FlagReason, FlagResult, FlagsStatus, Hint } from './flags.js';
 export { DEFAULT_MANAGE_ROUTE, ENTITLEMENT_FLAG_PREFIX, entitlementFlag, isLimitReached, quotaExceededBody, snapshotOf } from './quota.js';

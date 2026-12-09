@@ -219,6 +219,27 @@ export interface AssignableRole {
   readonly missing: readonly string[];
 }
 
+/** One action on a member, allowed or not by the signed-in person, with Bridge's reason when not. */
+export interface MemberAction {
+  readonly allowed: boolean;
+  /** Why not, in plain words ("Only an Owner can change, suspend or remove an Owner"); null when allowed. */
+  readonly reason: string | null;
+  /** The same, naming rights by key, for developers' screens; null when allowed. */
+  readonly reasonWithKeys: string | null;
+}
+
+/**
+ * What the signed-in person may do to one member, as Bridge will judge it: give them another role (`role`),
+ * suspend or resume them (`suspend`), remove them from the workspace (`remove`). Whoever may give someone their role
+ * may act on them; only an Owner acts on an Owner; nobody on themselves. A screen greys what is not allowed, with
+ * `reason`, and never works it out.
+ */
+export interface MemberActions {
+  readonly role: MemberAction;
+  readonly suspend: MemberAction;
+  readonly remove: MemberAction;
+}
+
 export interface Page {
   /** At most this many, 1 to 500. @default 100 */
   readonly limit?: number;
@@ -289,6 +310,16 @@ export function createAccounts(deps: AccountsDeps) {
         get: (memberId: string) => send<Member>(ROUTES.member, { params: { memberId } }),
         update: (memberId: string, fields: MemberUpdate) => send<Member>(ROUTES.memberUpdate, { params: { memberId }, body: fields }),
         remove: (memberId: string) => send<unknown>(ROUTES.memberRemove, { params: { memberId } }),
+        /**
+         * What the signed-in person may do to this member (change their role, suspend or resume them, remove them),
+         * and why not, as Bridge judges it. Needs a Bridge that answers `actions` on `GET /v2/accounts/assignable-roles`;
+         * an older one answers nothing here, which reads as every action allowed, as before (Bridge still decides on save).
+         */
+        actions: async (memberId: string): Promise<MemberActions> => {
+          const answer = await send<{ actions?: MemberActions }>(ROUTES.assignableRoles, { query: { memberId } });
+          const allowed: MemberAction = { allowed: true, reason: null, reasonWithKeys: null };
+          return answer.actions ?? { role: allowed, suspend: allowed, remove: allowed };
+        },
         /** What removing the member would delete, to show before asking. */
         deletionPreview: (memberId: string) => send<unknown>(ROUTES.memberDeletionPreview, { params: { memberId } }),
       },

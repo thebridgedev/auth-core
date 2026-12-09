@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`team.members.actions(memberId)` (TBP-1253).** What the signed-in person may do to one member, as Bridge judges it: give them another role (`role`), suspend or resume them (`suspend`), remove them (`remove`), each `{ allowed, reason, reasonWithKeys }`. Bridge's rule (owner, 9 Dec 2026): whoever may give someone their role may also act on them; only an Owner acts on an Owner; nobody on themselves. A team screen greys what is not allowed and never works it out. Types `MemberAction`, `MemberActions`; the fake issuer answers it. Reads `actions` from `GET /v2/accounts/assignable-roles?memberId=`; an older Bridge that answers none reads as every action allowed, as before. A refused action keeps its 403 (`no-action-on-higher`); its problem body now also says `heading`, `reason`, `reasonWithKeys` and `missing`. New public names in the naming table's "To add" (TBP-840).
+
 ## [1.0.0-alpha.31] - 2026-12-09
 
 ### Added
