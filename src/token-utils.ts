@@ -37,9 +37,13 @@ export function getTenantId(token: string): string | null {
   return p && typeof p.tid === 'string' ? p.tid : null;
 }
 
-/** Read the `sub` (tenantUser) claim. Bridge access tokens use `sub` as the tenantUserId. */
+/**
+ * Read the tenantUser (Member) id. Today's Bridge puts it in `sub`; Bridge 2027
+ * puts the Member in `mid` and the User in `sub` (TBP-918), so `mid` wins.
+ */
 export function getTenantUserId(token: string): string | null {
   const p = decodeJwtPayload(token);
+  if (p && typeof p.mid === 'string') return p.mid;
   return p && typeof p.sub === 'string' ? p.sub : null;
 }
 

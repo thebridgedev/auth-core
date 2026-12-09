@@ -1,5 +1,6 @@
 import { createRemoteJWKSet, jwtVerify, errors as joseErrors } from 'jose';
 import type { JwtClaims, ApiTokenClaims } from './types.js';
+import { apiBaseFromAuthBase, BridgeTokenError, bridgeKeyApp, peekIssuer, sharedDiscovery, verifyBridgeAccessToken, type BridgeDiscoveryCache } from '../bridge-discovery.js';
 
 /**
  * Optional logger. Defaults to a no-op so the service is silent unless a
@@ -41,6 +42,15 @@ export interface JwksServiceConfig {
   introspectionCacheTtlMs?: number;
   /** Optional debug logger. @default no-op */
   log?: JwksLogger;
+  /**
+   * TBP-918 — the API's address, for Bridge 2027's tokens: a token whose issuer is
+   * not `issuer` is checked against the app's own issuer and keys from
+   * `<apiBaseUrl>/identity-access/apps/<app>/.well-known/openid-configuration`.
+   * @default `issuer` without its `/auth` (today's SDKs set issuer `<api>/auth`)
+   */
+  apiBaseUrl?: string;
+  /** @internal test seam: the discovery cache. @default one per process */
+  discovery?: BridgeDiscoveryCache;
 }
 
 /**
@@ -148,6 +158,24 @@ export class JwksService {
    * @throws {TokenVerificationError} if the token is invalid or expired.
    */
   async verifyToken(token: string): Promise<JwtClaims> {
+    // TBP-918: a token of Bridge 2027 names its app's own issuer. Today's tokens
+    // keep today's check; the unverified issuer only picks which check runs, and
+    // each check verifies its own issuer, audience, key and algorithm.
+    const apiBaseUrl = this.config.apiBaseUrl ?? apiBaseFromAuthBase(this.config.issuer);
+    const issuer = peekIssuer(token);
+    if (apiBaseUrl !== undefined && issuer !== null && issuer !== this.config.issuer) {
+      try {
+        const payload = await verifyBridgeAccessToken(token, {
+          apiBaseUrl,
+          appId: this.config.audience,
+          cache: this.config.discovery ?? sharedDiscovery,
+        });
+        this.log('Bridge token verified successfully', { sub: payload.sub, iss: payload.iss });
+        return payload as unknown as JwtClaims;
+      } catch (error) {
+        throw this.mapVerificationError(error, 'Token');
+      }
+    }
     const jwks = this.ensureJwks();
 
     try {
@@ -188,7 +216,22 @@ export class JwksService {
    *   - `UNKNOWN_ERROR` if the introspection request itself fails
    */
   async verifyApiToken(token: string, expectedAppId: string): Promise<ApiTokenClaims> {
-    const introspection = await this.introspect(token);
+    // TBP-918: a Bridge 2027 key (`bk.<app>.<id>.<secret>`) names its app, and is
+    // asked of that app's own introspection endpoint, from its discovery document.
+    let introspectionUrl = this.config.introspectionUrl;
+    const keyApp = bridgeKeyApp(token);
+    if (keyApp !== null) {
+      if (keyApp !== expectedAppId) {
+        throw new TokenVerificationError('Token issued for a different app', 'APP_MISMATCH');
+      }
+      const apiBaseUrl = this.config.apiBaseUrl ?? apiBaseFromAuthBase(this.config.issuer);
+      const doc = apiBaseUrl === undefined ? null : await (this.config.discovery ?? sharedDiscovery).get(apiBaseUrl, keyApp);
+      if (!doc?.introspection_endpoint) {
+        throw new TokenVerificationError('Introspection endpoint error', 'UNKNOWN_ERROR');
+      }
+      introspectionUrl = doc.introspection_endpoint;
+    }
+    const introspection = await this.introspect(token, introspectionUrl);
 
     if (!introspection.active) {
       // Bridge already collapsed forged/tampered/revoked/expired → inactive.
@@ -222,7 +265,7 @@ export class JwksService {
    * POST the token to the introspection endpoint, with optional short-lived
    * caching of successful results (see `introspectionCacheTtlMs`).
    */
-  private async introspect(token: string): Promise<IntrospectionResponse> {
+  private async introspect(token: string, url: string = this.config.introspectionUrl): Promise<IntrospectionResponse> {
     const cached = this.getCachedIntrospection(token);
     if (cached) {
       this.log('API token introspection cache hit');
@@ -231,7 +274,7 @@ export class JwksService {
 
     let response: Response;
     try {
-      response = await fetch(this.config.introspectionUrl, {
+      response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token }),
@@ -291,6 +334,12 @@ export class JwksService {
    * Map a jose verification error to a stable TokenVerificationError.
    */
   private mapVerificationError(error: unknown, label: string): TokenVerificationError {
+    if (error instanceof BridgeTokenError) {
+      this.log(`${label} verification failed: ${error.message}`);
+      return error.code === 'DISCOVERY_UNAVAILABLE'
+        ? new TokenVerificationError('Token verification failed', 'UNKNOWN_ERROR')
+        : new TokenVerificationError(error.message, error.code);
+    }
     if (error instanceof joseErrors.JWTExpired) {
       this.log(`${label} verification failed: Token expired`);
       return new TokenVerificationError('Token expired', 'TOKEN_EXPIRED');

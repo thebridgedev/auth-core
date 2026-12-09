@@ -1,5 +1,6 @@
 import { createRemoteJWKSet, errors as joseErrors, jwtVerify } from 'jose';
 import type { Logger } from './logger.js';
+import { BridgeTokenError, peekIssuer, verifyBridgeIdToken } from './bridge-discovery.js';
 import type { IDToken, Profile, ResolvedConfig } from './types.js';
 
 export class ProfileService {
@@ -14,6 +15,13 @@ export class ProfileService {
 
   async verifyAndDecode(idToken: string): Promise<Profile | null> {
     try {
+      // TBP-918: an ID token of Bridge 2027 names the app's own issuer, whose keys
+      // come from its discovery document; today's keep today's check.
+      const issuer = peekIssuer(idToken);
+      if (issuer !== null && issuer !== this.config.authBaseUrl) {
+        const payload = await verifyBridgeIdToken(idToken, this.config.apiBaseUrl, this.config.appId);
+        return transformIDToken(payload as unknown as IDToken);
+      }
       this.ensureVerifier();
       const { payload } = await jwtVerify(idToken, this.jwks!, {
         issuer: this.config.authBaseUrl,
@@ -25,6 +33,8 @@ export class ProfileService {
         this.logger.warn('Token expired');
       } else if (err instanceof joseErrors.JWTInvalid) {
         this.logger.warn('Invalid token');
+      } else if (err instanceof BridgeTokenError) {
+        this.logger.warn(err.message);
       } else if (err instanceof joseErrors.JWKSNoMatchingKey) {
         this.logger.warn('JWKS error');
       } else {

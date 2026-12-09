@@ -396,6 +396,8 @@ describe('DirectAuthService', () => {
         mode: 'sdk',
         appId: 'app1',
         successUrl: 'https://app.example.com/login',
+        code_challenge: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+        code_challenge_method: 'S256',
       });
     });
 
@@ -414,6 +416,8 @@ describe('DirectAuthService', () => {
         mode: 'sdk',
         appId: 'app1',
         successUrl: 'https://app.example.com/auth/finish?flow=magic#done',
+        code_challenge: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+        code_challenge_method: 'S256',
       });
     });
 
@@ -432,6 +436,8 @@ describe('DirectAuthService', () => {
         username: 'user@example.com',
         mode: 'sdk',
         appId: 'app1',
+        code_challenge: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+        code_challenge_method: 'S256',
       });
     });
 
@@ -487,6 +493,8 @@ describe('DirectAuthService', () => {
         username: 'user@example.com',
         mode: 'sdk',
         appId: 'app1',
+        code_challenge: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+        code_challenge_method: 'S256',
       });
     });
 
@@ -566,6 +574,7 @@ describe('DirectAuthService', () => {
         response: {},
         sdkChallengeToken: 'tok-reg-1',
         appId: 'app1',
+        ...(verifyOpts.body.code_verifier === undefined ? {} : { code_verifier: verifyOpts.body.code_verifier }),
       });
     });
 

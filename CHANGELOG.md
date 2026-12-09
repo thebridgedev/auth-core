@@ -6,6 +6,10 @@
 
 - **Team management works on Bridge 2027.** The new Bridge has no GraphQL. When the signed-in person comes from Bridge 2027, the team panel's calls (members, roles, profile, workspace, adding and removing people, password links) use Bridge's REST API instead. On today's Bridge nothing changes until the switch-over. No app code or setting changes: apps only need this version before the old Bridge is switched off.
 - On Bridge 2027, adding people sends each one an invite. They appear in the list as not yet onboarded and join when they accept; removing one of them cancels the invite, and their role can be changed once they have joined. The team panel's workspace answer has no plan there (it is null): read the plan from billing as before.
+- **Signed-in people from Bridge 2027 are accepted** (TBP-918). Bridge 2027 gives each app its own token issuer and keys. The server check (`JwksService`, used by bridge-nestjs, bridge-express and bridge-nextjs) and the browser's profile check now read them from the app's discovery document at `<apiBaseUrl>/identity-access/apps/<appId>/.well-known/openid-configuration`. They still check the issuer, the audience, the key, the algorithm (PS256) and the app on every token. Today's tokens are checked exactly as before, so this version works before and after the switch-over. No setting changes.
+- On Bridge 2027 tokens, `sub` is the workspace member, as today, and the person's user id is in `uid`. `tenant_id` repeats `tid`. Email and plan are not in Bridge 2027's access token: read them from the profile and from billing.
+- **Bridge 2027 keys** (`bk.…`) are checked at the app's own introspection endpoint. A key of another app is refused without a call.
+- **Sign-in steps tied to this browser.** Hosted sign-in, sign-in links and passkey setup links now send a PKCE challenge, and the step that finishes them sends the matching verifier. Bridge 2027 refuses these steps without it; today's Bridge ignores the extra fields. Switching workspace also sends the refresh token, which Bridge 2027 switches on.
 
 ## [0.8.0] - 2026-09-30
 

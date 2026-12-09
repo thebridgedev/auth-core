@@ -302,3 +302,20 @@ export type { MessageOverrides, Translator } from './i18n/resolver.js';
 export { LOCALES, da, de, en, es, fi, fr, it, nb, nl, pl, pt, sv } from './i18n/messages.js';
 export type { MessageKey, Messages } from './i18n/messages.js';
 
+
+// TBP-918 — Bridge 2027's tokens: the app's issuer, keys and audience from its
+// discovery document. Server code that checks tokens itself (bridge-nextjs's
+// session check) uses these, so every 0.x package checks them the same way.
+export {
+  BRIDGE_TOKEN_ALGORITHMS,
+  BridgeDiscoveryCache,
+  BridgeTokenError,
+  apiBaseFromAuthBase,
+  bridgeIssuerFor,
+  discoveryUrlFor,
+  peekIssuer,
+  todaysAccessClaims,
+  verifyBridgeAccessToken,
+  verifyBridgeIdToken,
+} from './bridge-discovery.js';
+export type { BridgeDiscovery, BridgeTokenCheck } from './bridge-discovery.js';

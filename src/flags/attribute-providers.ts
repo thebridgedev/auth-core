@@ -241,7 +241,11 @@ export function claimsToAttributes(
   if (!claims || typeof claims !== 'object') return {};
 
   const out: Record<string, unknown> = {};
-  if (typeof claims.sub === 'string' && claims.sub.length > 0) {
+  // TBP-918: Bridge 2027 names the Member `mid` (today's `sub`, the tenant user).
+  const mid = (claims as { mid?: unknown }).mid;
+  if (typeof mid === 'string' && mid.length > 0) {
+    out['user.id'] = mid;
+  } else if (typeof claims.sub === 'string' && claims.sub.length > 0) {
     out['user.id'] = claims.sub;
   }
   if (typeof claims.role === 'string') {

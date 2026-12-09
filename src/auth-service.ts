@@ -1,4 +1,5 @@
 import { httpFetch } from './http.js';
+import { pkceVerifier, randomValue, startPkce } from './pkce.js';
 import type { Logger } from './logger.js';
 import type { ResolvedConfig, TokenSet } from './types.js';
 
@@ -17,9 +18,22 @@ export class AuthService {
   createLoginUrl(options: { redirectUri?: string } = {}): string {
     const redirectUri = options.redirectUri ?? this.config.callbackUrl;
     const base = `${this.config.hostedUrl}/auth/login/${this.config.appId}`;
-    return redirectUri
-      ? `${base}?redirectUri=${encodeURIComponent(redirectUri)}`
-      : base;
+    const params = new URLSearchParams();
+    if (redirectUri) params.set('redirectUri', redirectUri);
+    this.addPkce(params);
+    return `${base}?${params.toString()}`;
+  }
+
+  /**
+   * TBP-918 — Bridge 2027 binds the hosted sign-in's code to the device that
+   * started it (PKCE S256); {@link exchangeCode} sends the verifier. Today's
+   * bridge-api ignores these parameters.
+   */
+  private addPkce(params: URLSearchParams): void {
+    const { challenge, method } = startPkce(this.config.appId, 'login');
+    params.set('code_challenge', challenge);
+    params.set('code_challenge_method', method);
+    if (!params.has('state')) params.set('state', randomValue());
   }
 
   /**
@@ -40,8 +54,8 @@ export class AuthService {
     if (options.signupPlan) params.set('signupPlan', options.signupPlan);
     if (options.signupCurrency) params.set('signupCurrency', options.signupCurrency);
     if (options.signupRecurrenceInterval) params.set('signupRecurrenceInterval', options.signupRecurrenceInterval);
-    const qs = params.toString();
-    return qs ? `${base}?${qs}` : base;
+    this.addPkce(params);
+    return `${base}?${params.toString()}`;
   }
 
   createLogoutUrl(): string {
@@ -51,6 +65,8 @@ export class AuthService {
   async exchangeCode(code: string): Promise<TokenSet> {
     const url = `${this.config.authBaseUrl}/token/code/${this.config.appId}`;
     const body: Record<string, string> = { code };
+    const verifier = pkceVerifier(this.config.appId, 'login', true);
+    if (verifier) body.code_verifier = verifier;
 
     if (this.config.callbackUrl) {
       body.redirect_uri = this.config.callbackUrl;

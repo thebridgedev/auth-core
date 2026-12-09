@@ -38,9 +38,40 @@ const logger: Logger = {
   error: vi.fn(),
 };
 
-function makeService(config: Partial<ResolvedConfig> = {}): AuthService {
-  return new AuthService({ ...BASE_CONFIG, ...config }, logger);
+// TBP-918: the hosted URLs carry PKCE (code_challenge, code_challenge_method,
+// state), random each time; these tests read the rest of the URL without them,
+// and the PKCE test below reads them.
+const PKCE_PARAMS = new Set(["code_challenge", "code_challenge_method", "state"]);
+function withoutPkce(url: string): string {
+  const [base, query = ""] = url.split("?", 2);
+  const kept = query.split("&").filter((part) => part !== "" && !PKCE_PARAMS.has(part.split("=", 1)[0] ?? ""));
+  return kept.length > 0 ? `${base}?${kept.join("&")}` : (base ?? url);
 }
+
+function makeService(config: Partial<ResolvedConfig> = {}): AuthService {
+  const service = new AuthService({ ...BASE_CONFIG, ...config }, logger);
+  const login = service.createLoginUrl.bind(service);
+  const signup = service.createSignupUrl.bind(service);
+  service.createLoginUrl = (options) => withoutPkce(login(options));
+  service.createSignupUrl = (options) => withoutPkce(signup(options));
+  return service;
+}
+
+describe("AuthService PKCE for hosted sign-in (TBP-918)", () => {
+  it("adds an S256 challenge and a state to the hosted URLs, and sends the verifier with the code once", async () => {
+    const service = new AuthService({ ...BASE_CONFIG }, logger);
+    const login = new URL(service.createLoginUrl());
+    expect(login.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(login.searchParams.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(login.searchParams.get("state")).toBeTruthy();
+    expect(new URL(service.createSignupUrl()).searchParams.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    mockHttpFetch.mockResolvedValue({ access_token: "a", refresh_token: "r", id_token: "i" });
+    await service.exchangeCode("C1");
+    expect(mockHttpFetch.mock.calls.at(-1)?.[1].body.code_verifier).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    await service.exchangeCode("C2");
+    expect(mockHttpFetch.mock.calls.at(-1)?.[1].body.code_verifier).toBeUndefined();
+  });
+});
 
 // ---------------------------------------------------------------------------
 // Tests

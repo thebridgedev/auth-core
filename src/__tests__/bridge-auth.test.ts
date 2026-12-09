@@ -537,6 +537,8 @@ describe('BridgeAuth', () => {
             mode: 'sdk',
             appId: 'test-app',
             successUrl: 'https://myapp.com/login',
+            code_challenge: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+            code_challenge_method: 'S256',
           },
         }),
         expect.anything(),
@@ -564,6 +566,8 @@ describe('BridgeAuth', () => {
         mode: 'sdk',
         appId: 'test-app',
         successUrl: 'https://myapp.com/login',
+        code_challenge: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+        code_challenge_method: 'S256',
       });
     });
   });

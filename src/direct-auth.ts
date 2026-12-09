@@ -1,4 +1,5 @@
 import { httpFetch } from './http.js';
+import { pkceVerifier, startPkce } from './pkce.js';
 import type { Logger } from './logger.js';
 import type {
   AuthConfigResponse,
@@ -135,11 +136,15 @@ export class DirectAuthService {
     }, this.logger);
   }
 
-  async switchWorkspace(accessToken: string, targetTenantUserId: string): Promise<TokenSet> {
+  /**
+   * TBP-918 — Bridge 2027 switches workspace on the session's refresh token, so
+   * it is sent too when known; today's bridge-api ignores it.
+   */
+  async switchWorkspace(accessToken: string, targetTenantUserId: string, refreshToken?: string): Promise<TokenSet> {
     const url = `${this.config.authBaseUrl}/token/workspace-switch`;
     const data = await httpFetch<DirectTokenResponse>(url, {
       method: 'POST',
-      body: { accessToken, targetTenantUserId },
+      body: { accessToken, targetTenantUserId, ...(refreshToken ? { refresh_token: refreshToken } : {}) },
     }, this.logger);
 
     return {
@@ -197,15 +202,27 @@ export class DirectAuthService {
         mode: 'sdk',
         appId: this.config.appId,
         ...(successUrl ? { successUrl } : {}),
+        // TBP-918: Bridge 2027 binds the link to this device (PKCE S256).
+        ...this.challenge('magic-link'),
       },
     }, this.logger);
+  }
+
+  private challenge(flow: 'magic-link' | 'passkey-setup'): { code_challenge: string; code_challenge_method: 'S256' } {
+    const { challenge, method } = startPkce(this.config.appId, flow);
+    return { code_challenge: challenge, code_challenge_method: method };
+  }
+
+  private verifier(flow: 'magic-link' | 'passkey-setup', use = false): { code_verifier?: string } {
+    const verifier = pkceVerifier(this.config.appId, flow, use);
+    return verifier ? { code_verifier: verifier } : {};
   }
 
   async authenticateWithMagicLinkToken(token: string): Promise<AuthResult> {
     const url = `${this.config.authBaseUrl}/magic-link/authenticate`;
     return httpFetch<AuthResult>(url, {
       method: 'POST',
-      body: { token },
+      body: { token, ...this.verifier('magic-link', true) },
     }, this.logger);
   }
 
@@ -257,12 +274,13 @@ export class DirectAuthService {
     const url = `${this.config.authBaseUrl}/passkeys/request-setup-link`;
     return httpFetch<{ success: boolean }>(url, {
       method: 'POST',
-      body: { username: email, mode: 'sdk', appId: this.config.appId },
+      body: { username: email, mode: 'sdk', appId: this.config.appId, ...this.challenge('passkey-setup') },
     }, this.logger);
   }
 
   async getPasskeyRegistrationOptions(token: string): Promise<PasskeyRegistrationOptions> {
-    const url = `${this.config.authBaseUrl}/passkeys/registration-options?passkeySetupToken=${encodeURIComponent(token)}`;
+    const verifier = pkceVerifier(this.config.appId, 'passkey-setup');
+    const url = `${this.config.authBaseUrl}/passkeys/registration-options?passkeySetupToken=${encodeURIComponent(token)}${verifier ? `&code_verifier=${encodeURIComponent(verifier)}` : ''}`;
     const options = await httpFetch<PasskeyRegistrationOptions>(url, {
       method: 'GET',
       headers: { 'x-app-id': this.config.appId },
@@ -277,7 +295,7 @@ export class DirectAuthService {
     this._registrationChallengeToken = undefined;
     return httpFetch<PasskeyVerificationResult>(url, {
       method: 'POST',
-      body: { ...credential, ...(sdkChallengeToken ? { sdkChallengeToken } : {}), appId: this.config.appId },
+      body: { ...credential, ...(sdkChallengeToken ? { sdkChallengeToken } : {}), appId: this.config.appId, ...this.verifier('passkey-setup', true) },
     }, this.logger);
   }
 }

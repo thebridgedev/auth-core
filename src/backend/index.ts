@@ -21,3 +21,6 @@ export {
   getTenantId,
   getTenantUserId,
 } from '../token-utils.js';
+
+// TBP-918 — Bridge 2027's tokens (see ../bridge-discovery.ts).
+export { BridgeTokenError, todaysAccessClaims, verifyBridgeAccessToken } from '../bridge-discovery.js';

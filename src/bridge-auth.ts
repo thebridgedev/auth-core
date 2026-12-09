@@ -370,7 +370,7 @@ export class BridgeAuth {
   async switchWorkspace(targetTenantUserId: string): Promise<TokenSet> {
     const tokens = this.tokenManager.getTokens();
     if (!tokens?.accessToken) throw new Error('Not authenticated.');
-    const newTokens = await this.directAuth.switchWorkspace(tokens.accessToken, targetTenantUserId);
+    const newTokens = await this.directAuth.switchWorkspace(tokens.accessToken, targetTenantUserId, tokens.refreshToken);
     this.tokenManager.setTokens(newTokens);
     this.emitter.emit('auth:workspace-changed', newTokens);
     // Ensure profile store reflects the new workspace before callers proceed
@@ -520,8 +520,10 @@ export class BridgeAuth {
     if (!token) return null;
     const claims = decodeJwtPayload(token) as AuthJwtClaims | null;
     if (!claims || typeof claims.sub !== 'string') return null;
+    // TBP-918: Bridge 2027 names the Member `mid` (today's `sub`).
+    const mid = (claims as { mid?: unknown }).mid;
     return {
-      id: claims.sub,
+      id: typeof mid === 'string' ? mid : claims.sub,
       email: typeof claims.email === 'string' ? claims.email : undefined,
       role: typeof claims.role === 'string' ? claims.role : undefined,
       tenantId: typeof claims.tid === 'string' ? claims.tid : undefined,
