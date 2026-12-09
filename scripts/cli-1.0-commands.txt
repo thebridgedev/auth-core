@@ -10,6 +10,7 @@ bridge auth methods enable <method>
 bridge auth methods disable <method>
 bridge auth methods passkey-offer
 bridge auth config
+bridge auth terms-line [state]
 bridge auth password-policy
 bridge auth token-lifetime
 bridge auth email-confirmation [choice]
@@ -48,6 +49,12 @@ bridge app main [origin]
 bridge app related-origins
 bridge app sign-in
 bridge app mode [mode]
+bridge app native-apps
+bridge app native-apps files
+bridge app traffic-limit
+bridge app traffic-limit set <appId> <perMinute>
+bridge app traffic-limit clear <appId>
+bridge app traffic-limit list
 bridge app tools
 bridge app tools set
 bridge app mcp
@@ -57,6 +64,7 @@ bridge app mcp remove <url>
 bridge key
 bridge key list
 bridge key create
+bridge key privileges
 bridge key revoke <id>
 bridge plan
 bridge plan list
@@ -85,6 +93,9 @@ bridge product create <key>
 bridge product update <key>
 bridge product archive <key>
 bridge product delete <key>
+bridge product usage-price
+bridge product usage-price set <product> <usage>
+bridge product usage-price remove <product> <metric>
 bridge metric
 bridge metric list
 bridge metric set <key>
@@ -135,7 +146,18 @@ bridge privilege update <privilege>
 bridge privilege delete <privilege>
 bridge workspace
 bridge workspace list
+bridge workspace deal
+bridge workspace deal get <workspace>
+bridge workspace deal set <workspace>
+bridge workspace deal remove <workspace>
+bridge workspace billing-details
+bridge workspace billing-details get <workspace>
+bridge workspace billing-details set <workspace>
 bridge workspace limit [number]
+bridge invoices
+bridge invoices list <workspace>
+bridge invoices issued <workspace> <basis>
+bridge invoices paid <workspace> <basis>
 bridge member
 bridge member list
 bridge member get <member>
