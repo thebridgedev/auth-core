@@ -34,6 +34,22 @@ describe('errors: one BridgeError for both answer shapes', () => {
     expect(errorFromAnswer(403, { error: 'access_denied', reason: 'user_suspended' }).kind).toBe('suspended');
   });
 
+  it("keeps a problem's reason, Bridge's name for the cause, beside its plain words (TBP-1274)", () => {
+    const now = errorFromAnswer(409, { type: 'urn:bridge:problem:conflict', title: 'Conflict', status: 409, detail: 'This app takes no payment yet.', reason: 'no_payment_provider' });
+    expect(now).toMatchObject({ kind: 'conflict', code: 'conflict', reason: 'no_payment_provider', message: 'This app takes no payment yet.' });
+    expect(now.problem?.['reason']).toBe('no_payment_provider');
+    // An older Bridge put the code in front of the words and sent no reason.
+    const before = errorFromAnswer(409, { type: 'urn:bridge:problem:conflict', title: 'Conflict', status: 409, detail: 'no-payment-provider: this app takes no payment yet.' });
+    expect(before).toMatchObject({ kind: 'conflict', code: 'conflict', reason: null, message: 'no-payment-provider: this app takes no payment yet.' });
+  });
+
+  it("names a checkout's setup problem by its reason, and still by the code in front of the words (TBP-1274)", () => {
+    const byReason = errorFromAnswer(409, { type: 'urn:bridge:problem:conflict', status: 409, detail: 'The app has no return address for the checkout.', reason: 'no_return_url' });
+    expect(byReason).toMatchObject({ code: 'no-return-url', reason: 'no_return_url' });
+    expect(errorFromAnswer(409, { type: 'urn:bridge:problem:conflict', status: 409, detail: 'x', reason: 'return_url_not_registered' }).code).toBe('return-url-not-registered');
+    expect(errorFromAnswer(409, { type: 'urn:bridge:problem:conflict', status: 409, detail: 'return-url-not-registered: https://x.test is not registered.' }).code).toBe('return-url-not-registered');
+  });
+
   it('reads a workspace that needs another sign-in step as unsupported-step, naming the step', () => {
     const error = errorFromAnswer(403, { error: 'insufficient_user_authentication', needs: 'second_step' });
     expect(error.kind).toBe('unsupported-step');

@@ -150,7 +150,9 @@ export class BridgeError extends Error {
    * For `microsoft_account_not_allowed`: `personal`, `work` or `directory` (who can sign in turned the account away). For
    * `provider_error`: what Microsoft's error means, when Bridge knows it (`secret_expired`, `wrong_return_address`,
    * `wrong_account_types`, `app_not_in_directory`, `admin_approval_needed`). For `password_change_required`: `expired`
-   * when the password is older than the app allows, absent when the app's rules changed.
+   * when the password is older than the app allows, absent when the app's rules changed. For any other refusal in
+   * problem details: the problem's `reason`, Bridge's own name for the cause (`trial_used`, `no_payment_provider`,
+   * `no_provider_subscription`…), when it sends one; the words for people are in `message`.
    */
   readonly reason: string | null;
   /** For `wrong_code` (an email code or a second step's code): how many tries the code has left; 0 means ask for a new one. */
@@ -474,7 +476,11 @@ export function errorFromAnswer(status: number, body: unknown, headers?: { get(n
   const used = record['used'];
   const quota: LimitReached | null =
     code === 'limit-reached' && text(record['metric']) !== undefined && typeof limit === 'number' && typeof used === 'number' ? { metric: text(record['metric'])!, limit, used } : null;
-  // A checkout that could not start because of how the app is set up says which, in the words of its detail.
-  const setup = /^(no-return-url|return-url-not-registered):/.exec(message)?.[1] ?? null;
-  return new BridgeError(kind, message, { status, code: setup ?? code, retryAfterSeconds, entitlement, problem, quota, provider: text(record['provider']) ?? null });
+  // Bridge names a refusal's cause in the problem's `reason` (snake_case: `trial_used`, `no_payment_provider`), beside
+  // plain words in `detail`. Older servers put the code in front of the detail instead ("trial-used: …").
+  const reason = text(record['reason']) ?? null;
+  // A checkout that could not start because of how the app is set up says which: by its reason, or in the words of its detail.
+  const setupByReason = reason === 'no_return_url' ? 'no-return-url' : reason === 'return_url_not_registered' ? 'return-url-not-registered' : null;
+  const setup = setupByReason ?? /^(no-return-url|return-url-not-registered):/.exec(message)?.[1] ?? null;
+  return new BridgeError(kind, message, { status, code: setup ?? code, retryAfterSeconds, entitlement, problem, quota, provider: text(record['provider']) ?? null, reason });
 }
