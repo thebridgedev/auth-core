@@ -10,6 +10,13 @@
  * not when its token expires. While the list cannot be read, checks answer
  * `unavailable` (503), never yes.
  *
+ * With the app key, on a server that can hold a connection, the list is
+ * followed the recommended way: Bridge says over Live when it changed and the
+ * server fetches it then, with a safety fetch once a minute
+ * (`revocationUpdates: 'live'`). On edge and serverless runtimes,
+ * without the app key, or while Live cannot be reached, it is polled every
+ * few seconds instead, as `revocationUpdates: 'polling'` always does.
+ *
  * Runs on Node and edge runtimes: it uses only `fetch` and Web Crypto.
  */
 import { Discovery, type Endpoints, type IssuerMetadata } from '../core/discovery.js';
@@ -21,6 +28,7 @@ import { fallbackType, FlagSet, resultsOf, type Hint } from '../flags.js';
 import { packagesToSay } from '../core/packages.js';
 import { requireCaller, type RequireOptions } from './require.js';
 import { passkeyFilesOf, type PasskeyFiles } from './passkey-files.js';
+import { canHoldConnection, liveRevocationNotices } from './revocation-notices.js';
 import { snapshotOf, type QuotaRead, type QuotaSnapshot } from '../quota.js';
 import {
   createCredentialVerifier,
@@ -71,8 +79,22 @@ export interface BridgeServerOptions {
   readonly maxLagMs?: number;
   /** The tighter limit for `verify(..., { strict: true })`, for writes and sensitive actions. @default 90000 (90 seconds, as Bridge's own Access Layer) */
   readonly strictLagMs?: number;
-  /** How often to fetch new revocation entries while tokens are being checked; once a minute while none are. A check never answers from a copy more than twice this old. @default 5000 */
+  /** While polling: how often to fetch new revocation entries while tokens are being checked; once a minute while none are. A check never answers from a copy more than twice this old. @default 5000 */
   readonly revocationIntervalMs?: number;
+  /**
+   * How the revocation list is followed:
+   * - `'live'` (the default, and the recommended way): Bridge says over Live
+   *   when the list changed, and the server fetches it then, within about a
+   *   second, plus a safety fetch once a minute. Needs the app key and a
+   *   server that holds a connection; on edge and serverless runtimes, and
+   *   whenever Live cannot be reached, the list is polled instead, by itself.
+   * - `'polling'`: fetch every `revocationIntervalMs` while tokens are checked.
+   *
+   * Either way the signed list is the only proof: a notice only makes the
+   * server fetch sooner, and every fail-closed rule stays the same.
+   * @default 'live'
+   */
+  readonly revocationUpdates?: 'live' | 'polling';
   /** How often counted usage is sent. @default 5000 */
   readonly usageFlushMs?: number;
   /** How long `flags.forVisitor` keeps an answer for the same hints, so a busy public route does not ask Bridge each time. 0 asks every time. @default 10000 */
@@ -302,6 +324,10 @@ export function createBridgeServer(options: BridgeServerOptions) {
   const guardedFetch = withoutRedirects(givenFetch);
   // 90 seconds, as Bridge's own Access Layer refuses writes; reads stay at 5 minutes (`maxLagMs`).
   const strictLagMs = options.strictLagMs ?? 90_000;
+  const revocationUpdates = options.revocationUpdates ?? 'live';
+  if (revocationUpdates !== 'live' && revocationUpdates !== 'polling') {
+    throw new BridgeError('misconfigured', `revocationUpdates is 'live' or 'polling'; got ${JSON.stringify(revocationUpdates)}.`);
+  }
   const maxQueued = options.maxQueuedReports ?? 10_000;
   let metadata: IssuerMetadata | null = null;
   let verifier: CredentialVerifier | null = null;
@@ -309,6 +335,13 @@ export function createBridgeServer(options: BridgeServerOptions) {
   // Read when it can be, shared by token checks, flags and usage. A failed read is tried again later, never kept.
   const discovery = new Discovery(options.issuer, fetchFn, { retryMinMs: options.discoveryRetryMs ?? 1000 });
   let settingUp: Promise<void> | null = null;
+
+  /** Whether the list is followed by Live's notices: asked for, with the app key, where a connection can be held. */
+  function listensForNotices(): boolean {
+    if (revocationUpdates === 'polling') return false;
+    if (options.appKey === undefined || options.appKey === '') return false;
+    return canHoldConnection();
+  }
 
   async function build(): Promise<void> {
     const endpoints = await discovery.get();
@@ -335,6 +368,7 @@ export function createBridgeServer(options: BridgeServerOptions) {
       ...(options.maxLagMs === undefined ? {} : { maxLagMs: options.maxLagMs }),
       ...(options.revocationIntervalMs === undefined ? {} : { intervalMs: options.revocationIntervalMs }),
       ...(options.log === undefined ? {} : { log: options.log }),
+      ...(listensForNotices() ? { notices: liveRevocationNotices({ endpoints: () => discovery.get(), fetch: fetchFn, appKey: options.appKey as string, ...(options.log === undefined ? {} : { log: options.log }) }) } : {}),
     }).start();
     verifier = createCredentialVerifier({
       appId: found.appId,

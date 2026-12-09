@@ -333,6 +333,9 @@ export const ROUTES = {
   liveVisitorChannels: route('GET', 'live_visitor', '/channels'),
   liveVisitorHistory: route('GET', 'live_visitor', '/history'),
   liveConnection: route('GET', 'live_connection'),
+  // From the app's server, with its key: a join ticket for the app's server channel, where Bridge says when the app's
+  // revocation list changed. The key goes only here; the ticket alone goes to Live.
+  liveServerTicket: route('POST', 'live', '/server-ticket'),
   // Which Bridge package and version runs: said once each time the client starts, with the person's token. Information only.
   packageSeen: route('POST', 'packages_seen'),
   // The passkey association files for the app's registered native apps: public, next to the sign-in options.

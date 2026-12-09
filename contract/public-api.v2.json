@@ -19,6 +19,13 @@
       "GET /v2/billing/payer/next-invoice"
     ]
   },
+  "alsoFromRevocationNotice": {
+    "commit": "bridge-server feat/tbp-1255-revocation-notice 499ec2c9",
+    "note": "TBP-1255: the app's server asks a join ticket for its server channel with the app key",
+    "endpoints": [
+      "POST /v2/live/server-ticket"
+    ]
+  },
   "alsoFromAddons": {
     "commit": "bridge-server feat/m56-promo-addons 3caee668",
     "note": "TBP-819: a person of the app reads the add-ons on offer (GET products), and the payer facts answer addons",
@@ -5391,6 +5398,15 @@
       "public": false,
       "callers": [
         "person"
+      ],
+      "fields": []
+    },
+    {
+      "method": "POST",
+      "path": "/v2/live/server-ticket",
+      "public": false,
+      "callers": [
+        "app_key"
       ],
       "fields": []
     },

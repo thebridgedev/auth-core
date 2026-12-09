@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- **The revocation list by Bridge's notices, the recommended way (TBP-1255).** `createBridgeServer({ revocationUpdates })`: `'live'` (the default) holds one connection to Bridge's Live on the app's server channel, joined with a short ticket asked with the app key, and fetches the list when Bridge says it changed, plus a safety fetch once a minute; a revocation reaches a check within about a second, and a busy server asks the list about once a minute instead of 48 times. `'polling'` is today's behaviour, and the fallback by itself without the app key, on edge and serverless runtimes, on Node before 22 and while Live cannot be reached. Notices are hints only: the signed list stays the only proof and every fail-closed rule is unchanged. On the puller: `createRevocationPuller({ notices, safetyIntervalMs })`, types `RevocationNotices` and `RevocationNotice`, and `RevocationListStatus.updates`. Needs a Bridge that answers `POST /v2/live/server-ticket`; with an older one the server polls as before. New public names in the naming table's "To add" (TBP-840).
+
 ## [1.0.0-alpha.30] - 2026-12-09
 
 ### Added

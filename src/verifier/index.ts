@@ -47,6 +47,8 @@ export { createRevocationPuller, RevocationListUnavailableError } from './revoca
 export type {
   RevocationLaneStatus,
   RevocationListStatus,
+  RevocationNotice,
+  RevocationNotices,
   RevocationPuller,
   RevocationPullerOptions,
 } from './revocation-puller.js';
