@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.0.0-alpha.28] - 2026-12-09
+
 ### Added
 
 - **`team.roles.forAssigning({ memberId? })` (TBP-1252).** Every role of the app, each said assignable or not by the signed-in person, with Bridge's reason when not (`reason` in plain words, "Admins can't grant: Manage billing" or "Only an Owner can make someone Owner"; `reasonWithKeys` naming rights by key; `missing`). With `memberId`, for that member: nobody changes their own role. A team screen greys what the person may not assign and never works it out. Type `AssignableRole`; the fake issuer answers it. Needs a Bridge that answers `GET /v2/accounts/assignable-roles`. A refused assignment keeps its 403; its problem body now also says `heading` ("Can't assign Billing"), `reason`, `reasonWithKeys` and `missing` (read from `BridgeError.problem`). New public names in the naming table's "To add" (TBP-840).
