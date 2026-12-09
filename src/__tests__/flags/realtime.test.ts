@@ -602,10 +602,21 @@ describe('RealtimeClient — AppSync Events handshake (TBP-148)', () => {
     expect(auth).toEqual({ Authorization: 'anonymous', host: APPSYNC_HTTP_HOST });
   });
 
-  it('builds an authenticated auth header when getAuthToken returns a JWT', async () => {
+  /** The authorization each subscribe frame carried (TBP-918: the token goes there, never in the connection header). */
+  function subscribeAuth(ws: FakeWebSocket): { Authorization: string; host: string } | undefined {
+    for (const raw of ws.sent) {
+      const frame = JSON.parse(raw);
+      if (frame.type === 'subscribe') return frame.authorization;
+    }
+    return undefined;
+  }
+
+  it('connects as anonymous and sends the JWT only in each subscribe frame (TBP-918)', async () => {
     const { ws } = await setupAppSyncOpen({ getAuthToken: () => 'jwt.value.abc' });
-    const auth = decodeHeaderProtocol(ws.protocols);
-    expect(auth).toEqual({ Authorization: 'Bearer jwt.value.abc', host: APPSYNC_HTTP_HOST });
+    expect(decodeHeaderProtocol(ws.protocols)).toEqual({ Authorization: 'anonymous', host: APPSYNC_HTTP_HOST });
+    ws.triggerOpen();
+    ws.triggerMessage({ type: 'connection_ack' });
+    expect(subscribeAuth(ws)).toEqual({ Authorization: 'Bearer jwt.value.abc', host: APPSYNC_HTTP_HOST });
   });
 
   it('sends connection_init on WS open, defers state=open until connection_ack', async () => {
@@ -729,7 +740,7 @@ describe('RealtimeClient — AppSync Events handshake (TBP-148)', () => {
     const { ws, client } = await setupAppSyncOpen({ getAuthToken: () => token });
     ws.triggerOpen();
     ws.triggerMessage({ type: 'connection_ack' });
-    expect(decodeHeaderProtocol(ws.protocols)?.Authorization).toBe('Bearer jwt-old');
+    expect(subscribeAuth(ws)?.Authorization).toBe('Bearer jwt-old');
 
     // Rotate the token and reauthorize → new context creates a fresh WS with
     // the new value in the subprotocol header.
@@ -738,7 +749,10 @@ describe('RealtimeClient — AppSync Events handshake (TBP-148)', () => {
 
     const ws2 = FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
     expect(ws2).not.toBe(ws);
-    expect(decodeHeaderProtocol(ws2.protocols)?.Authorization).toBe('Bearer jwt-new');
+    ws2.triggerOpen();
+    ws2.triggerMessage({ type: 'connection_ack' });
+    expect(subscribeAuth(ws2)?.Authorization).toBe('Bearer jwt-new');
+    expect(decodeHeaderProtocol(ws2.protocols)?.Authorization).toBe('anonymous');
   });
 });
 

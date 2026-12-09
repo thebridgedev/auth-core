@@ -1043,7 +1043,11 @@ export class RealtimeClient {
     // actually presented, not whatever the host holds by the time we look.
     const token = this.currentToken();
     const authHeader = buildAppSyncAuthHeader(token, httpHost);
-    const headerProtocol = `header-${base64urlEncode(JSON.stringify(authHeader))}`;
+    // TBP-918: the connection itself is opened as `anonymous`; the person's token
+    // goes only in each subscribe frame. Bridge 2027's Live refuses a token in
+    // the connection header (`token_in_header`), as auth-core 1.0 does it.
+    const connectHeader = buildAppSyncAuthHeader(undefined, httpHost);
+    const headerProtocol = `header-${base64urlEncode(JSON.stringify(connectHeader))}`;
 
     const ws = this.cfg.websocketFactory(url, [APPSYNC_WS_PROTOCOL, headerProtocol]);
     this.ws = ws;

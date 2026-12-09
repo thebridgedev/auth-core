@@ -10,6 +10,7 @@
 - On Bridge 2027 tokens, `sub` is the workspace member, as today, and the person's user id is in `uid`. `tenant_id` repeats `tid`. Email and plan are not in Bridge 2027's access token: read them from the profile and from billing.
 - **Bridge 2027 keys** (`bk.…`) are checked at the app's own introspection endpoint. A key of another app is refused without a call.
 - **Sign-in steps tied to this browser.** Hosted sign-in, sign-in links and passkey setup links now send a PKCE challenge, and the step that finishes them sends the matching verifier. Bridge 2027 refuses these steps without it; today's Bridge ignores the extra fields. Switching workspace also sends the refresh token, which Bridge 2027 switches on.
+- **Live updates connect the way Bridge 2027 asks.** The live connection opens as anonymous and the person's token goes only in each channel subscription. Bridge 2027 refuses a token in the connection header; channel names stay as today (`/app/<app>`, `/workspace/<workspace>`, `/user/<user>`).
 
 ## [0.8.0] - 2026-09-30
 

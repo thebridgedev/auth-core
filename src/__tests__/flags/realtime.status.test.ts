@@ -160,8 +160,15 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 50; i++) await Promise.resolve();
 }
 
-/** Authorization value the socket presented in its `header-…` subprotocol. */
+/**
+ * Authorization value the socket presented: in its subscribe frames when it
+ * sent any (TBP-918: the token goes there), else in its `header-…` subprotocol.
+ */
 function bearer(ws: FakeWebSocket): string {
+  for (const raw of ws.sent) {
+    const frame = JSON.parse(raw);
+    if (frame.type === 'subscribe' && frame.authorization) return frame.authorization.Authorization;
+  }
   const list = Array.isArray(ws.protocols) ? ws.protocols : [ws.protocols ?? ''];
   const header = list.find((p) => p.startsWith('header-'))!.slice('header-'.length);
   const padded = header.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((header.length + 3) % 4);
@@ -251,9 +258,9 @@ describe('refused connect with a refresh hook', () => {
 
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(FakeWebSocket.instances).toHaveLength(2);
-    expect(bearer(lastWs())).toBe(`Bearer ${tokenB}`);
-
+    // TBP-918: the token travels in the subscribe frames, sent once the connection is acknowledged.
     connectOk(lastWs());
+    expect(bearer(lastWs())).toBe(`Bearer ${tokenB}`);
     expect(client.getState()).toBe('open');
     expect(client.getStatus()).toMatchObject({ state: 'open', retrying: false });
     expect(client.getStatus().reason).toBeUndefined();
@@ -268,6 +275,7 @@ describe('refused connect with a refresh hook', () => {
     await client.start();
     refuse(lastWs());
     await flush();
+    connectOk(lastWs());
     expect(bearer(lastWs())).toBe(`Bearer ${tokenB}`);
   });
 
@@ -432,8 +440,9 @@ describe('resuming a parked client', () => {
     current = tokenB;
     await client.reauthorize();
     expect(FakeWebSocket.instances).toHaveLength(2);
-    expect(bearer(lastWs())).toBe(`Bearer ${tokenB}`);
+    // TBP-918: the token travels in the subscribe frames, sent once the connection is acknowledged.
     connectOk(lastWs());
+    expect(bearer(lastWs())).toBe(`Bearer ${tokenB}`);
     expect(client.getStatus()).toMatchObject({ state: 'open', retrying: false });
     expect(client.getStatus().side).toBeUndefined();
   });
@@ -555,8 +564,9 @@ describe('anonymous sessions', () => {
     await vi.advanceTimersByTimeAsync(5_000);
     await flush();
     expect(FakeWebSocket.instances).toHaveLength(2);
-    expect(bearer(lastWs())).toBe(`Bearer ${signedIn}`);
+    // TBP-918: the token travels in the subscribe frames, sent once the connection is acknowledged.
     connectOk(lastWs());
+    expect(bearer(lastWs())).toBe(`Bearer ${signedIn}`);
     expect(client.getState()).toBe('open');
   });
 
