@@ -138,7 +138,7 @@ describe('TeamService on Bridge 2027 (REST, never GraphQL)', () => {
 
     await expect(team.updateUser({ id: 'inv9', role: 'ADMIN' })).rejects.toMatchObject({ code: 'INVITE_PENDING' });
     expect(await team.deleteUser('inv9')).toBe(true);
-    expect(calls.at(-1)).toMatchObject({ method: 'DELETE', url: `${API}/v2/accounts/invites/inv9` });
+    expect(calls.at(-1)).toMatchObject({ method: 'DELETE', url: `${API}/v2/accounts/invites/inv9`, body: {} });
   });
 
   it('changes a member role and enabled, and sends nothing else', async () => {

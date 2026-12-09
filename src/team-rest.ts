@@ -264,7 +264,8 @@ export class TeamRest {
   }
 
   private accounts<T>(method: string, path: string, body?: unknown): Promise<T> {
-    return this.request<T>(method, `/v2/accounts${path}`, body, true);
+    // 0.8's httpFetch always says the body is JSON, and Bridge 2027 refuses an empty JSON body (400): a DELETE sends `{}`.
+    return this.request<T>(method, `/v2/accounts${path}`, body === undefined && method === 'DELETE' ? {} : body, true);
   }
 
   private request<T>(method: string, path: string, body: unknown, signedIn: boolean): Promise<T> {
