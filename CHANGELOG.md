@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1] - Unreleased
+
+### Changed
+
+- **Team management works on Bridge 2027.** The new Bridge has no GraphQL. When the signed-in person comes from Bridge 2027, the team panel's calls (members, roles, profile, workspace, adding and removing people, password links) use Bridge's REST API instead. On today's Bridge nothing changes until the switch-over. No app code or setting changes: apps only need this version before the old Bridge is switched off.
+- On Bridge 2027, adding people sends each one an invite. They appear in the list as not yet onboarded and join when they accept; removing one of them cancels the invite, and their role can be changed once they have joined. The team panel's workspace answer has no plan there (it is null): read the plan from billing as before.
+
 ## [0.8.0] - 2026-09-30
 
 ### Added

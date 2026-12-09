@@ -1,6 +1,7 @@
 import { BridgeAuthError } from './errors.js';
 import { httpFetch } from './http.js';
 import type { Logger } from './logger.js';
+import { isBridge2027Token } from './team-rest.js';
 import type { ResolvedConfig, TokenSet } from './types.js';
 
 interface GraphQLResponse<T = unknown> {
@@ -17,6 +18,10 @@ export async function graphqlFetch<T>(
 ): Promise<T> {
   if (!tokens?.accessToken) {
     throw new BridgeAuthError('Not authenticated. Please log in first.', 'UNAUTHENTICATED');
+  }
+  // TBP-1229 — Bridge 2027 has no GraphQL: a call with its token would only fail, so it is never sent.
+  if (isBridge2027Token(tokens.accessToken)) {
+    throw new BridgeAuthError('Bridge 2027 has no GraphQL endpoint.', 'GRAPHQL_GONE');
   }
 
   const url = `${config.apiBaseUrl}/graphql`;
