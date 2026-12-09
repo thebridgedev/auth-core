@@ -244,8 +244,9 @@ const MAX_PAGES_PER_SYNC = 1000;
 // With notices: a safety fetch once a minute, and a check trusts a copy 15 s longer than that.
 const DEFAULT_SAFETY_INTERVAL_MS = 60_000;
 const SAFETY_MARGIN_MS = 15_000;
-// At most one fetch started by notices this often; notices in between are folded into the next.
-const NOTICE_MIN_GAP_MS = 250;
+// At most one fetch started by notices this often (a second); notices in between are folded into the next, so a burst of
+// revocations costs a server one fetch of the lane a second, never more.
+const NOTICE_MIN_GAP_MS = 1_000;
 // "Many changed" (Live merged a burst): fetch now, and again once the burst's second has passed.
 const MANY_CHANGED_AGAIN_MS = 1_500;
 
@@ -264,8 +265,8 @@ interface LaneState {
   error: string | null;
   /** The highest number a notice said the lane reached and the copy has not: a reason to fetch, never proof. */
   noticed: number;
-  /** When that notice arrived, by this clock. */
-  noticedAt: number;
+  /** How many lane fetches had been sent when that notice arrived: a fetch numbered above it was sent after it. */
+  noticedAfter: number;
 }
 
 interface LaneKey {
@@ -387,7 +388,7 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
     problem: null,
     error: null,
     noticed: 0,
-    noticedAt: -Infinity,
+    noticedAfter: 0,
   }));
   const index = new RevocationIndex();
 
@@ -477,7 +478,7 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
     log('Revocation lane cannot be trusted', { lane: state.lane, problem });
   }
 
-  async function syncLane(state: LaneState): Promise<void> {
+  async function syncLane(state: LaneState, fetchId: number): Promise<void> {
     const startedAt = clock();
     for (let page = 0; page < MAX_PAGES_PER_SYNC; page++) {
       const url = new URL(state.url);
@@ -554,7 +555,7 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
         state.problem = null;
         // The signed checkpoint says how far the lane goes. A notice it covers is done; one that arrived before this fetch
         // was sent and claimed more was wrong, and is dropped. One that arrived later waits for its own fetch.
-        if (state.noticed <= state.head || state.noticedAt <= startedAt) state.noticed = 0;
+        if (state.noticed <= state.head || state.noticedAfter < fetchId) state.noticed = 0;
         return;
       }
       if (b.entries.length === 0) return fail(state, 'the list says it has entries it did not send');
@@ -569,20 +570,22 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
   let lastFailureAt = -Infinity;
 
   /** Each lane's fetch under way and when it was sent: never two at once on one lane, so its entries are taken once, in order. */
-  const laneFetches = new Map<LaneState, { readonly promise: Promise<void>; readonly startedAt: number }>();
+  const laneFetches = new Map<LaneState, { readonly promise: Promise<void>; readonly id: number }>();
+  // Every lane fetch is numbered as it is sent: "sent after" is decided by number, never by a clock that can tie.
+  let fetchesSent = 0;
 
-  /** A fetch of one lane sent at or after `since`: join one, or send one once an older one ends. */
-  function syncLaneSince(state: LaneState, since: number): Promise<void> {
+  /** A fetch of one lane numbered above `after`: join one, or send one once an older one ends. */
+  function syncLaneAfter(state: LaneState, after: number): Promise<void> {
     const start = (): Promise<void> => {
       const under = laneFetches.get(state);
-      if (under !== undefined) return under.startedAt >= since ? under.promise : under.promise.then(start);
-      const startedAt = clock();
-      const promise: Promise<void> = syncLane(state)
+      if (under !== undefined) return under.id > after ? under.promise : under.promise.then(start);
+      const id = ++fetchesSent;
+      const promise: Promise<void> = syncLane(state, id)
         .catch(() => undefined)
         .finally(() => {
           if (laneFetches.get(state)?.promise === promise) laneFetches.delete(state);
         });
-      laneFetches.set(state, { promise, startedAt });
+      laneFetches.set(state, { promise, id });
       return promise;
     };
     return start();
@@ -591,8 +594,8 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
   function sync(): Promise<void> {
     if (!inFlight) {
       inFlightStartedAt = clock();
-      const since = inFlightStartedAt;
-      inFlight = Promise.all(lanes.map((state) => syncLaneSince(state, since)))
+      const after = fetchesSent;
+      inFlight = Promise.all(lanes.map((state) => syncLaneAfter(state, after)))
         .then(() => undefined)
         .finally(() => {
           inFlight = null;
@@ -654,14 +657,16 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
       throw new TypeError('checkWithin: the limit must be a positive number of milliseconds.');
     }
     return async (actor: Actor): Promise<RevocationVerdict> => {
-      const now = clock();
-      checked(now);
-      // While notices arrive the copy is trusted for a safety interval; a notice still makes the next check wait for its fetch.
-      const refreshAfterMs = Math.min(live ? liveFreshForMs : freshForMs, limitMs);
+      checked(clock());
+      // While notices arrive the copy is trusted for a safety interval; a stricter limit (writes, sensitive actions)
+      // trusts it a third of that limit at most, so it keeps a fresher copy than reads even when a notice is lost.
+      const refreshAfterMs = live ? Math.min(liveFreshForMs, limitMs < maxLagMs ? Math.max(freshForMs, limitMs / 3) : limitMs) : Math.min(freshForMs, limitMs);
       const broken = () => lanes.find((state) => state.problem !== null);
       // A notice said a lane has entries this copy lacks, and their fetch is under way: decide after it, not before.
       const noticed = noticeFetch;
       if (noticed !== null && lanes.some((state) => state.noticed > state.seq)) await noticed;
+      // The time after any wait: how far behind the copy is counts from now, never from before the wait.
+      const now = clock();
       if (broken() || lagAt(now) > limitMs) {
         // About to refuse: catch up first, but never ask the list more than once per interval.
         if (inFlight || now - lastAttemptAt >= Math.min(intervalMs, limitMs)) await syncSentSince(now - refreshAfterMs);
@@ -758,12 +763,15 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
         noticeTimer = null;
         releaseNotice = null;
         if (!running || current !== run) return resolve();
-        const since = (lastNoticeSyncAt = clock());
+        lastNoticeSyncAt = clock();
+        const after = fetchesSent;
         // Only the lanes a notice named, each with a fetch sent after the notice: one already under way was sent before it.
         const named = noticedAll ? lanes : lanes.filter((state) => state.noticed > state.seq);
         noticedAll = false;
         if (named.length === 0) return resolve();
-        const sent = named.length === lanes.length ? syncSentSince(since) : Promise.all(named.map((state) => syncLaneSince(state, since)));
+        // Every lane: a whole fetch sent after this one, never one already under way.
+        const whole = () => (inFlight ? inFlight.then(() => sync()) : sync());
+        const sent = named.length === lanes.length ? whole() : Promise.all(named.map((state) => syncLaneAfter(state, after)));
         sent.then(() => resolve(), () => resolve());
       };
       if (wait <= 0) return go();
@@ -793,7 +801,7 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
     // A lane this puller does not follow, a number that is not one, or one the copy already has (a replay): nothing to do.
     if (state === undefined || !Number.isSafeInteger(notice.seq) || notice.seq <= state.seq) return;
     state.noticed = Math.max(state.noticed, notice.seq);
-    state.noticedAt = clock();
+    state.noticedAfter = fetchesSent;
     syncForNotice(current);
   }
 

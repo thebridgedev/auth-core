@@ -18,7 +18,8 @@ import type { RevocationNotice, RevocationNotices } from '../verifier/index.js';
  * lane". It says `connected(true)` once joined and `connected(false)` when the
  * socket drops, goes silent past its keep-alive, or cannot be opened, and
  * tries again with a fresh ticket, waiting longer each time (1 s up to 5
- * minutes). While Live is off for the app, it asks again every 10 minutes.
+ * minutes; back to 1 s only after a minute joined). While Live is off for the
+ * app, or the key is refused, it asks again every 10 minutes.
  *
  * Notices are hints only: the puller that listens fetches the signed list and
  * believes nothing else.
@@ -44,6 +45,8 @@ const NO_TOKEN = 'anonymous';
 const RETRY_MIN_MS = 1_000;
 const RETRY_MAX_MS = 5 * 60_000;
 const OFF_RETRY_MS = 10 * 60_000;
+// A connection counts as working, and the wait before the next attempt goes back to a second, only after this long joined.
+const STABLE_AFTER_MS = 60_000;
 const LANE_RECORD = /^lanes\/([a-z][a-z0-9-]{0,49})$/;
 const MANY_CHANGED = 'bridge.live.many_changed';
 
@@ -83,6 +86,7 @@ export function liveRevocationNotices(options: LiveRevocationNoticesOptions): Re
       let socket: WebSocketLike | null = null;
       let timer: ReturnType<typeof setTimeout> | null = null;
       let keepAlive: ReturnType<typeof setTimeout> | null = null;
+      let stable: ReturnType<typeof setTimeout> | null = null;
       let retryMs = RETRY_MIN_MS;
       let joined = false;
       let lastSeq: number | null = null;
@@ -105,6 +109,8 @@ export function liveRevocationNotices(options: LiveRevocationNoticesOptions): Re
         attempt += 1;
         if (keepAlive !== null) clearTimeout(keepAlive);
         keepAlive = null;
+        if (stable !== null) clearTimeout(stable);
+        stable = null;
         if (was !== null) {
           was.onopen = was.onmessage = was.onclose = was.onerror = null;
           try {
@@ -143,7 +149,10 @@ export function liveRevocationNotices(options: LiveRevocationNoticesOptions): Re
           if (!endpoints.offers(ROUTES.liveServerTicket)) return;
           made = (await call<Ticket>(options.fetch, endpoints.url(ROUTES.liveServerTicket), { method: 'POST', apiKey: options.appKey, body: {} })).body ?? null;
         } catch (error) {
-          if (current === attempt) drop(`no join ticket: ${error instanceof Error ? error.message : 'Bridge did not answer'}`);
+          // The key refused (revoked, or not this app's): asking again every few seconds would change nothing.
+          const status = (error as { status?: unknown } | null)?.status;
+          const refused = status === 401 || status === 403;
+          if (current === attempt) drop(`no join ticket: ${error instanceof Error ? error.message : 'Bridge did not answer'}`, refused ? OFF_RETRY_MS : undefined);
           return;
         }
         if (stopped || current !== attempt) return;
@@ -184,7 +193,11 @@ export function liveRevocationNotices(options: LiveRevocationNoticesOptions): Re
               return;
             case 'subscribe_success':
               if (message.id !== subscription) return;
-              retryMs = RETRY_MIN_MS;
+              if (stable !== null) clearTimeout(stable);
+              stable = setTimeout(() => {
+                if (current === attempt) retryMs = RETRY_MIN_MS;
+              }, STABLE_AFTER_MS);
+              (stable as { unref?: () => void }).unref?.();
               lastSeq = null;
               say(true);
               // Anything written between the ticket and the join.
@@ -238,7 +251,8 @@ export function canHoldConnection(env: Readonly<Record<string, string | undefine
   if (global.EdgeRuntime !== undefined) return false;
   if (global.navigator?.userAgent === 'Cloudflare-Workers') return false;
   if (env === undefined) return false;
-  // Serverless functions: AWS Lambda (and Netlify, Amplify on it), Vercel, Google Cloud Functions, Azure Functions, Deno Deploy.
-  const serverless = ['AWS_LAMBDA_FUNCTION_NAME', 'VERCEL', 'NETLIFY', 'FUNCTION_TARGET', 'FUNCTIONS_WORKER_RUNTIME', 'DENO_DEPLOYMENT_ID'];
+  // Serverless functions: AWS Lambda (and Netlify, Amplify on it), Vercel, Google Cloud Functions and Cloud Run, Azure Functions, Deno Deploy.
+  // Cloud Run too: it may scale to nothing and slows a container between requests.
+  const serverless = ['AWS_LAMBDA_FUNCTION_NAME', 'LAMBDA_TASK_ROOT', 'VERCEL', 'NETLIFY', 'FUNCTION_TARGET', 'FUNCTIONS_WORKER_RUNTIME', 'K_SERVICE', 'DENO_DEPLOYMENT_ID'];
   return !serverless.some((name) => env[name] !== undefined && env[name] !== '');
 }

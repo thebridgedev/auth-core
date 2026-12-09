@@ -203,7 +203,7 @@ describe('createBridgeServer: the revocation list by Live notices (TBP-1255)', (
   it('holds a connection only where one can be held: never at the edge or in a serverless function', () => {
     vi.stubGlobal('WebSocket', FakeSocket);
     expect(canHoldConnection({})).toBe(true);
-    for (const name of ['AWS_LAMBDA_FUNCTION_NAME', 'VERCEL', 'NETLIFY', 'FUNCTION_TARGET', 'FUNCTIONS_WORKER_RUNTIME', 'DENO_DEPLOYMENT_ID']) expect(canHoldConnection({ [name]: '1' }), name).toBe(false);
+    for (const name of ['AWS_LAMBDA_FUNCTION_NAME', 'LAMBDA_TASK_ROOT', 'VERCEL', 'NETLIFY', 'FUNCTION_TARGET', 'FUNCTIONS_WORKER_RUNTIME', 'K_SERVICE', 'DENO_DEPLOYMENT_ID']) expect(canHoldConnection({ [name]: '1' }), name).toBe(false);
     vi.stubGlobal('EdgeRuntime', 'edge-runtime');
     expect(canHoldConnection({})).toBe(false);
     vi.unstubAllGlobals();

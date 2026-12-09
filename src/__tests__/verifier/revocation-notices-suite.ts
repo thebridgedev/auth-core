@@ -234,9 +234,9 @@ export function defineRevocationNoticesSuite(runtime: string): void {
         live.send({ lane: 'sessions', seq: entry.seq });
       }
       await settle();
-      // At most one fetch started per quarter second: far fewer than one per notice.
+      // At most one fetch started by notices a second: far fewer than one per notice.
       expect(list.requests.length - burst).toBeLessThan(5);
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await new Promise((resolve) => setTimeout(resolve, 1_300));
       await settle();
       expect(revocations.status().lanes.find((lane) => lane.lane === 'sessions')?.seq).toBe(20);
     });
@@ -262,6 +262,17 @@ export function defineRevocationNoticesSuite(runtime: string): void {
       live.send({ all: true });
       await settle();
       expect(list.requests.length).toBe(before);
+    });
+
+    it('principle 6 (taking access away works within seconds, everywhere): a strict check (writes, sensitive actions) trusts a copy for a third of its limit while live, so a lost notice delays it 30 seconds at most', async () => {
+      const revocations = await listening();
+      await list.revoke('sessions', { kind: 'session', id: 'sess-strict' });
+      const strict = createCredentialVerifier({ appId: APP, issuer: ISSUER, audience: AUDIENCE, jwks: ring.jwks, revocationCheck: revocations.checkWithin(90_000) });
+      const token = await mint(ring.app, personClaims({ sid: 'sess-strict' }));
+      clock += 29_000;
+      expect(outcome(await strict.verify({ type: 'token', value: token }))).toBe('accepted');
+      clock += 2_000;
+      expect(outcome(await strict.verify({ type: 'token', value: token }))).toBe('revoked');
     });
 
     it('keeps every limit: a strict check while live still refuses a copy more than its limit behind', async () => {
