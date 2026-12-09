@@ -1004,7 +1004,6 @@ export function createBridgeServer(options: BridgeServerOptions) {
       /** How many reports wait to be sent. */
       pending: () => queue.length,
     },
-    /** How the revocation list is followed, for a health check. */
     /**
      * The files the app's passkey domain serves so its registered iPhone and Android apps may use its passkeys:
      * Apple's `/.well-known/apple-app-site-association` and Android's `/.well-known/assetlinks.json`, with their exact
@@ -1015,6 +1014,7 @@ export function createBridgeServer(options: BridgeServerOptions) {
       const endpoints = await discovery.get();
       return passkeyFilesOf((await call<unknown>(fetchFn, endpoints.url(ROUTES.passkeyFiles), { method: 'GET' })).body);
     },
+    /** How the revocation list is followed, for a health check. */
     status(): RevocationListStatus | null {
       return puller?.status() ?? null;
     },
