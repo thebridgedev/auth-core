@@ -1,3 +1,4 @@
+import { PRODUCTION_API_BASE_URL } from '../api-address.js';
 import { createLogger } from '../logger.js';
 import { ManagementHttpClient } from '../management-http.js';
 import type { ManagementConfig } from '../management-types.js';
@@ -13,7 +14,7 @@ import { EventManagementService } from './event.service.js';
 import { OnboardingManagementService } from './onboarding.service.js';
 import { ManagementWorkflows } from './workflows.js';
 
-const DEFAULT_BASE_URL = 'https://api.thebridge.dev';
+const DEFAULT_BASE_URL = PRODUCTION_API_BASE_URL;
 
 /**
  * Management API facade for Bridge platform.

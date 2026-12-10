@@ -1,8 +1,9 @@
+import { PRODUCTION_API_BASE_URL } from './api-address.js';
 import type { BridgeAuthConfig, ResolvedConfig } from './types.js';
 import { LocalStorageAdapter, MemoryAdapter } from './token-storage.js';
 
 const DEFAULTS = {
-  apiBaseUrl: 'https://api.thebridge.dev',
+  apiBaseUrl: PRODUCTION_API_BASE_URL,
   hostedUrl: 'https://auth.thebridge.dev',
   defaultRedirectRoute: '/',
   loginRoute: '/login',
