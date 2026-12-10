@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.0.0-alpha.34] - 2026-12-10
+
 ### Changed
 
 - **The revocation list is read with the app key (TBP-1257).** Bridge now serves an app's revocation list to that app's own key only, so the server reads every lane with `x-api-key`, and only on the issuer's own origin (a lane listed anywhere else is refused as misconfigured, and the key is never sent there). Breaking, allowed while alpha: `createBridgeServer` without `appKey` no longer polls the list without a key; it checks no token at all, and every `check`, `verify` and `require` is refused as `misconfigured` (logged once at start). Flags for visitors, the passkey files and the start itself work as before. `bridgeMcpGuard` now takes `appKey` and will not start without it. The polling fallback stays for edge and serverless runtimes, Node before 22 and while Live cannot be reached, always with the key.
