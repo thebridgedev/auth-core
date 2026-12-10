@@ -190,7 +190,7 @@ describe('BridgeSubscription', () => {
       // The httpFetch URL and headers are part of the public contract that
       // consumers rely on. Pin them.
       const [url, opts] = mockHttpFetch.mock.calls[0];
-      expect(url).toBe('https://api.example.com/billing/state');
+      expect(url).toBe('https://api.example.com/legacy/billing/state');
       expect(opts.method).toBe('GET');
       expect(opts.headers).toMatchObject({
         Authorization: 'Bearer access-tok',

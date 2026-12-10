@@ -1,3 +1,4 @@
+import { legacyApiBase } from '../api-address.js';
 import { httpFetch } from '../http.js';
 import type { Logger } from '../logger.js';
 import type { BillingSubscriptionState, MountOptions } from './types.js';
@@ -17,7 +18,7 @@ export async function fetchBillingState(
   opts: MountOptions,
   logger: Logger = noopLogger,
 ): Promise<BillingSubscriptionState> {
-  const url = `${opts.apiBaseUrl}/billing/state`;
+  const url = `${legacyApiBase(opts.apiBaseUrl)}/billing/state`;
   return httpFetch<BillingSubscriptionState>(
     url,
     {

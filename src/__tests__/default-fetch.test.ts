@@ -44,8 +44,8 @@ describe('defaultFetch (TBP-722)', () => {
     const { fn, calls } = browserLikeFetch(() => ({}));
     vi.stubGlobal('fetch', fn);
     const holder = { fetchFn: defaultFetch() };
-    await expect(holder.fetchFn('https://api.test.local/x')).resolves.toBeDefined();
-    expect(calls).toEqual(['https://api.test.local/x']);
+    await expect(holder.fetchFn('https://api.test.local/legacy/x')).resolves.toBeDefined();
+    expect(calls).toEqual(['https://api.test.local/legacy/x']);
   });
 
   it('keeps the fetch that existed when it was created, as the old default did', async () => {
@@ -54,8 +54,8 @@ describe('defaultFetch (TBP-722)', () => {
     const f = defaultFetch();
     const later = browserLikeFetch(() => ({}));
     vi.stubGlobal('fetch', later.fn);
-    await f('https://api.test.local/y');
-    expect(first.calls).toEqual(['https://api.test.local/y']);
+    await f('https://api.test.local/legacy/y');
+    expect(first.calls).toEqual(['https://api.test.local/legacy/y']);
     expect(later.calls).toEqual([]);
   });
 
@@ -74,7 +74,7 @@ describe('defaultFetch (TBP-722)', () => {
       reportStatus: false,
     });
     await client.start();
-    expect(calls).toContain('https://api.test.local/realtime/config');
+    expect(calls).toContain('https://api.test.local/legacy/realtime/config');
     expect(client.getState()).toBe('closed'); // the noop adapter's outcome, not a setup failure
   });
 
@@ -92,7 +92,7 @@ describe('defaultFetch (TBP-722)', () => {
     });
     reporter.report('ai_completions', 1);
     await vi.advanceTimersByTimeAsync(1000); // the debounced flush
-    expect(calls.some((u) => u.startsWith('https://api.test.local/'))).toBe(true);
+    expect(calls.some((u) => u.startsWith('https://api.test.local/legacy/'))).toBe(true);
     vi.useRealTimers();
   });
 });

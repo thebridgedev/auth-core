@@ -22,6 +22,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RealtimeClient, type WebSocketLike } from '../flags/realtime.js';
 import { BRIDGE_API_CORS_ALLOWED_HEADERS } from './fixtures/bridge-api-cors-allowed-headers.js';
 
+/** Today's path of a call, which must go to the old API under /legacy (TBP-1279); any other is no route here. */
+const todaysPath = (url: string): string => {
+  const path = new URL(url).pathname;
+  return path.startsWith('/legacy/') ? path.slice('/legacy'.length) : `not under /legacy: ${path}`;
+};
+
+
 // Header names are case-insensitive on the wire.
 const ALLOWED = new Set(BRIDGE_API_CORS_ALLOWED_HEADERS.map((h) => h.toLowerCase()));
 const notAllowed = (names: Iterable<string>) => [...names].filter((n) => !ALLOWED.has(n.toLowerCase()));
@@ -67,7 +74,7 @@ describe('realtime refusal → /realtime/diagnose sends only CORS-allowed header
   it('every header on every request the refusal path makes is in bridge-api’s allow-list', async () => {
     const calls: Array<{ path: string; headers: Record<string, string> }> = [];
     const fetchFn = (async (url: string, init: any) => {
-      const path = new URL(url).pathname;
+      const path = todaysPath(url);
       calls.push({ path, headers: { ...(init?.headers ?? {}) } });
       if (path === '/realtime/config') {
         return { ok: true, status: 200, json: async () => ({ kind: 'appsync', endpoint: 'svc.appsync-realtime-api.eu-west-1.amazonaws.com' }) };

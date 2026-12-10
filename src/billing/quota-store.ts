@@ -1,3 +1,4 @@
+import { legacyApiBase } from '../api-address.js';
 // Billing 2.0 US-11 (TBP-263) — SDK quota cache + reactive surface.
 //
 // In-memory store keyed on metric. The store is the single source of truth
@@ -362,7 +363,7 @@ export class QuotaStore {
     opts: MountOptions,
     metric: string,
   ): Promise<Parameters<QuotaStore['applyInitialSnapshot']>[1]> {
-    const url = `${opts.apiBaseUrl.replace(/\/+$/, '')}/usage/quota/${encodeURIComponent(metric)}`;
+    const url = `${legacyApiBase(opts.apiBaseUrl)}/usage/quota/${encodeURIComponent(metric)}`;
     const body = await httpFetch<{
       metric: string;
       used: number;

@@ -136,7 +136,7 @@ describe('BridgeAuth — a failed token exchange ends the sign-in', () => {
 
       const err = await signIn(auth).catch((e) => e);
 
-      expect(fetchMock.mock.calls.map(([u]) => new URL(String(u)).pathname)).toContain('/auth/token/direct');
+      expect(fetchMock.mock.calls.map(([u]) => new URL(String(u)).pathname)).toContain('/legacy/auth/token/direct');
       expect(isOriginNotAllowedError(err)).toBe(true);
       // The regression: the state stayed at credentials-validated, which a
       // state-driven form renders as "Signing in…" forever.

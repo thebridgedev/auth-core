@@ -136,7 +136,7 @@ describe('EntitlementsStore', () => {
 
       // URL + auth header are part of the public contract — pin them.
       const [url, opts] = mockHttpFetch.mock.calls[0];
-      expect(url).toBe('https://api.example.com/entitlements');
+      expect(url).toBe('https://api.example.com/legacy/entitlements');
       expect(opts.headers.Authorization).toBe('Bearer access-tok');
     });
 

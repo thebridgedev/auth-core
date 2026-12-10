@@ -1,3 +1,4 @@
+import { legacyApiBase } from '../api-address.js';
 // Billing 2.0 US-12 (TBP-264) — SDK entitlement cache + reactive surface.
 //
 // Backs `useBridge().entitlements.can(name)`. Holds the boolean map published
@@ -86,7 +87,7 @@ export class EntitlementsStore {
     this._lastAttemptAt = Date.now();
     this._hydrating = true;
     try {
-      const url = `${this._opts.apiBaseUrl.replace(/\/+$/, '')}/entitlements`;
+      const url = `${legacyApiBase(this._opts.apiBaseUrl)}/entitlements`;
       const body = await httpFetch<{ entitlements?: EntitlementSnapshot }>(
         url,
         {

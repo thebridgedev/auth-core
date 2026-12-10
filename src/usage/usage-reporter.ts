@@ -1,3 +1,4 @@
+import { legacyApiBase } from '../api-address.js';
 // Billing 2.0 US-10 (TBP-262) + US-19 (TBP-270) — SDK usage reporter with
 // durable, crash-safe queue.
 //
@@ -92,7 +93,7 @@ export class UsageReporter {
   private _lastFlushError: string | null = null;
 
   constructor(opts: UsageReporterOptions) {
-    this.apiBaseUrl = opts.apiBaseUrl.replace(/\/+$/, '');
+    this.apiBaseUrl = legacyApiBase(opts.apiBaseUrl);
     this.getAccessToken = opts.getAccessToken;
     this.logger = opts.logger ?? { warn: noopWarn };
     this.batchSize = opts.batchSize ?? 10;

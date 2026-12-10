@@ -9,6 +9,13 @@ import {
 } from '../../flags/realtime.js';
 import { APPSYNC_CHANNEL_VECTORS } from '../../flags/appsync-channel-vectors.js';
 
+/** Today's path of a call, which must go to the old API under /legacy (TBP-1279); any other is no route here. */
+const todaysPath = (url: string): string => {
+  const path = new URL(url).pathname;
+  return path.startsWith('/legacy/') ? path.slice('/legacy'.length) : `not under /legacy: ${path}`;
+};
+
+
 // ── Fake WebSocket factory ──────────────────────────────────────────────────
 
 class FakeWebSocket implements WebSocketLike {
@@ -45,7 +52,7 @@ const fakeWsFactory = (url: string, protocols?: string | string[]): WebSocketLik
 
 const mkFetch = (responses: Record<string, (init: any) => any>): typeof fetch => {
   return (async (url: string, init: any) => {
-    const path = new URL(url).pathname;
+    const path = todaysPath(url);
     const responder = responses[path];
     if (!responder) {
       return new Response(JSON.stringify({ kind: 'noop' }), { status: 404 });

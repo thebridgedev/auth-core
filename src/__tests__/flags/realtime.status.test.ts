@@ -15,6 +15,13 @@ import {
   type WebSocketLike,
 } from '../../flags/realtime.js';
 
+/** Today's path of a call, which must go to the old API under /legacy (TBP-1279); any other is no route here. */
+const todaysPath = (url: string): string => {
+  const path = new URL(url).pathname;
+  return path.startsWith('/legacy/') ? path.slice('/legacy'.length) : `not under /legacy: ${path}`;
+};
+
+
 // ── Fake WebSocket (close fires onclose synchronously, like realtime.test.ts) ─
 
 class FakeWebSocket implements WebSocketLike {
@@ -59,7 +66,7 @@ type Responder = (init: any) => { status: number; body?: unknown };
 
 function mkFetch(calls: Call[], routes: Record<string, Responder>): typeof fetch {
   return (async (url: string, init: any) => {
-    const path = new URL(url).pathname;
+    const path = todaysPath(url);
     calls.push({ path, init });
     const r = routes[path];
     const { status, body } = r ? r(init) : { status: 404, body: { message: 'Not Found' } };

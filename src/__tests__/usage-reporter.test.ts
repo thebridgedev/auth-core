@@ -83,7 +83,7 @@ describe('UsageReporter', () => {
 
       expect(fetchFn).toHaveBeenCalledTimes(1);
       const [url, init] = fetchFn.mock.calls[0];
-      expect(url).toBe('https://api.example.com/usage/ingest');
+      expect(url).toBe('https://api.example.com/legacy/usage/ingest');
       expect(init.method).toBe('POST');
       expect(init.headers['Content-Type']).toBe('application/json');
       expect(init.headers.Authorization).toBe('Bearer access-tok');

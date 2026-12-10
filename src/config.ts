@@ -1,4 +1,4 @@
-import { PRODUCTION_API_BASE_URL } from './api-address.js';
+import { legacyApiBase, PRODUCTION_API_BASE_URL } from './api-address.js';
 import type { BridgeAuthConfig, ResolvedConfig } from './types.js';
 import { LocalStorageAdapter, MemoryAdapter } from './token-storage.js';
 
@@ -19,8 +19,9 @@ export function resolveConfig(config: BridgeAuthConfig): ResolvedConfig {
   const isBrowser = detectBrowser();
   const callbackUrl = config.callbackUrl ?? (isBrowser ? `${window.location.origin}/auth/oauth-callback` : '');
 
-  // Two base URLs: apiBaseUrl (API endpoints) and hostedUrl (user-facing hosted UI)
-  const apiBaseUrl = config.apiBaseUrl ?? DEFAULTS.apiBaseUrl;
+  // Two base URLs: apiBaseUrl (API endpoints) and hostedUrl (user-facing hosted UI). Today's paths are the old API's,
+  // under /legacy (TBP-1279); Bridge 2027's own paths use bridgeApiRoot(apiBaseUrl).
+  const apiBaseUrl = legacyApiBase(config.apiBaseUrl ?? DEFAULTS.apiBaseUrl);
   const hostedUrl = config.hostedUrl ?? DEFAULTS.hostedUrl;
 
   // Derived

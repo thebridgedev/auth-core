@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RealtimeClient, type WebSocketLike } from '../../flags/realtime.js';
 
+/** Today's path of a call, which must go to the old API under /legacy (TBP-1279); any other is no route here. */
+const todaysPath = (url: string): string => {
+  const path = new URL(url).pathname;
+  return path.startsWith('/legacy/') ? path.slice('/legacy'.length) : `not under /legacy: ${path}`;
+};
+
+
 // ── Fake WebSocket factory (mirrors realtime.test.ts) ───────────────────────
 
 class FakeWebSocket implements WebSocketLike {
@@ -53,7 +60,7 @@ const mkFetch = (
 ): ReturnType<typeof vi.fn> => {
   return vi.fn(async (url: string, init: any) => {
     calls.push({ url, init });
-    const path = new URL(url).pathname;
+    const path = todaysPath(url);
     const responder = responses[path];
     if (!responder) {
       return new Response(JSON.stringify({ kind: 'noop' }), { status: 404 });
@@ -93,7 +100,7 @@ const STD_RESPONSES = {
 };
 
 function authorizeCalls(calls: FetchCall[]): FetchCall[] {
-  return calls.filter((c) => new URL(c.url).pathname === '/realtime/authorize');
+  return calls.filter((c) => todaysPath(c.url) === '/realtime/authorize');
 }
 
 function authHeader(init: any): string | undefined {
@@ -291,7 +298,7 @@ describe('RealtimeClient.reauthorize() — while connecting', () => {
     });
     const fetchFn = vi.fn(async (url: string, init: any) => {
       calls.push({ url, init });
-      const path = new URL(url).pathname;
+      const path = todaysPath(url);
       if (path === '/realtime/config') {
         const body = await configPromise;
         return new Response(JSON.stringify(body), { status: 200 });

@@ -47,7 +47,7 @@ describe('fetchBillingState', () => {
     await fetchBillingState(MOUNT_OPTS, noopLogger);
 
     const [calledUrl, init] = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0];
-    expect(calledUrl).toBe('https://api.example.com/billing/state');
+    expect(calledUrl).toBe('https://api.example.com/legacy/billing/state');
     expect(init.method).toBe('GET');
   });
 

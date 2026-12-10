@@ -327,3 +327,6 @@ export { isCurrentWorkspace } from './workspace-match.js';
 // server-side hosted login keeps the verifier in a cookie with these).
 export { challengeOf, pkceVerifier, randomValue, startPkce } from './pkce.js';
 export type { PkceFlow } from './pkce.js';
+
+// TBP-1279 — the old API under /legacy; Bridge 2027's own paths at the root.
+export { bridgeApiRoot, LEGACY_PATH, legacyApiBase, PRODUCTION_API_BASE_URL } from './api-address.js';

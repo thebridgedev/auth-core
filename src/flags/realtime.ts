@@ -1,3 +1,4 @@
+import { bridgeApiRoot, legacyApiBase } from '../api-address.js';
 // SDK realtime client (TBP-150).
 //
 // Auto-discovers the workspace's pub/sub protocol from `GET /realtime/config`
@@ -532,7 +533,7 @@ export class RealtimeClient {
       protocols?: string | string[],
     ) => WebSocketLike;
     this.cfg = {
-      apiBaseUrl: cfg.apiBaseUrl.replace(/\/+$/, ''),
+      apiBaseUrl: legacyApiBase(cfg.apiBaseUrl),
       apiKey: cfg.apiKey,
       appId: cfg.appId,
       workspaceId: cfg.workspaceId,
@@ -1666,7 +1667,7 @@ export class RealtimeClient {
     }
     const claims = decodeJwtPayload(token);
     if (!claims) return { reason: 'malformed', side: 'app' };
-    const expectedIssuer = `${this.cfg.apiBaseUrl}/auth`;
+    const expectedIssuer = `${bridgeApiRoot(this.cfg.apiBaseUrl)}/auth`;
     if (typeof claims.iss === 'string' && !claims.iss.startsWith(expectedIssuer)) {
       return { reason: 'wrong_environment', side: 'config', tokenIssuer: claims.iss };
     }

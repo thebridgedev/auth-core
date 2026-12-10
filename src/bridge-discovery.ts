@@ -1,3 +1,4 @@
+import { bridgeApiRoot } from './api-address.js';
 import { createRemoteJWKSet, decodeJwt, errors as joseErrors, jwtVerify, type JWTPayload } from 'jose';
 
 /**
@@ -28,10 +29,12 @@ export interface BridgeDiscovery {
 export const BRIDGE_TOKEN_ALGORITHMS = ['PS256'];
 
 const trim = (url: string): string => url.replace(/\/+$/, '');
+/** Bridge 2027's discovery is at the API's root, never under /legacy (TBP-1279). */
+const root = (url: string): string => bridgeApiRoot(url);
 
 /** The app's issuer on Bridge 2027, under the API's address. */
 export function bridgeIssuerFor(apiBaseUrl: string, appId: string): string {
-  return `${trim(apiBaseUrl)}/identity-access/apps/${encodeURIComponent(appId)}`;
+  return `${root(apiBaseUrl)}/identity-access/apps/${encodeURIComponent(appId)}`;
 }
 
 /** Where the app's discovery document is published. */

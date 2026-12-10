@@ -31,7 +31,7 @@ describe('UsageReporter.set() (TBP-699)', () => {
 
     expect(fetchFn).toHaveBeenCalledTimes(1);
     const [url, init] = fetchFn.mock.calls[0];
-    expect(url).toBe('https://api.example.com/usage/gauge/projects');
+    expect(url).toBe('https://api.example.com/legacy/usage/gauge/projects');
     expect(init.method).toBe('PUT');
     expect(init.headers.Authorization).toBe('Bearer access-tok');
     expect(init.headers['Content-Type']).toBe('application/json');
@@ -54,7 +54,7 @@ describe('UsageReporter.set() (TBP-699)', () => {
   it('url-encodes the metric name', async () => {
     const { reporter, fetchFn } = makeReporter();
     await reporter.set('storage/bytes', 1);
-    expect(fetchFn.mock.calls[0][0]).toBe('https://api.example.com/usage/gauge/storage%2Fbytes');
+    expect(fetchFn.mock.calls[0][0]).toBe('https://api.example.com/legacy/usage/gauge/storage%2Fbytes');
   });
 
   it('rejects a negative or fractional value without calling the API', async () => {

@@ -8,9 +8,9 @@ import type { BridgeAuthConfig, TokenStorage } from '../types.js';
 // ---------------------------------------------------------------------------
 
 const DEFAULTS = {
-  apiBaseUrl: 'https://api.thebridge.dev',
+  apiBaseUrl: 'https://api.thebridge.dev/legacy',
   hostedUrl: 'https://auth.thebridge.dev',
-  authBaseUrl: 'https://api.thebridge.dev/auth',
+  authBaseUrl: 'https://api.thebridge.dev/legacy/auth',
   defaultRedirectRoute: '/',
   loginRoute: '/login',
   teamManagementUrl: 'https://auth.thebridge.dev/user-management-portal/users',
@@ -83,8 +83,10 @@ describe('resolveConfig', () => {
   describe('provided values override defaults', () => {
     it('uses provided apiBaseUrl and derives authBaseUrl', () => {
       const resolved = resolveConfig(minimalConfig({ apiBaseUrl: 'http://localhost:3200' }));
-      expect(resolved.apiBaseUrl).toBe('http://localhost:3200');
-      expect(resolved.authBaseUrl).toBe('http://localhost:3200/auth');
+      // The old API, under /legacy (TBP-1279), also when the app names the API's root.
+      expect(resolved.apiBaseUrl).toBe('http://localhost:3200/legacy');
+      expect(resolved.authBaseUrl).toBe('http://localhost:3200/legacy/auth');
+      expect(resolveConfig(minimalConfig({ apiBaseUrl: 'http://localhost:3200/legacy/' })).apiBaseUrl).toBe('http://localhost:3200/legacy');
     });
 
     it('uses provided hostedUrl', () => {

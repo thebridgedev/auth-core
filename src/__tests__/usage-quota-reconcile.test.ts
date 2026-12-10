@@ -82,7 +82,7 @@ describe('usage report → quota reconcile (TBP-700)', () => {
     // No quota.updated push arrives; the store reads the server instead.
     await vi.waitFor(() => expect(quotas.get('demo.metric')!.used).toBe(120), { timeout: 3000 });
     expect(mockHttpFetch).toHaveBeenCalledWith(
-      'https://api.test.com/usage/quota/demo.metric',
+      'https://api.test.com/legacy/usage/quota/demo.metric',
       expect.objectContaining({ method: 'GET' }),
       expect.anything(),
     );

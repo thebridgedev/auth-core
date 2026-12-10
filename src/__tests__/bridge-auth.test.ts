@@ -277,7 +277,7 @@ describe('BridgeAuth', () => {
       const result = await auth.getAuthConfig('user@test.com');
       expect(result.hasPassword).toBe(true);
       expect(mockHttpFetch).toHaveBeenCalledWith(
-        'https://api.test.com/auth/credentialsConfig',
+        'https://api.test.com/legacy/auth/credentialsConfig',
         expect.objectContaining({
           method: 'POST',
           body: { username: 'user@test.com', mode: 'sdk', appId: 'test-app' },
@@ -529,7 +529,7 @@ describe('BridgeAuth', () => {
       await auth.sendMagicLink('user@test.com', { successUrl: 'https://myapp.com/login' });
 
       expect(mockHttpFetch).toHaveBeenCalledWith(
-        'https://api.test.com/auth/magic-link',
+        'https://api.test.com/legacy/auth/magic-link',
         expect.objectContaining({
           method: 'POST',
           body: {
@@ -831,7 +831,7 @@ describe('BridgeAuth', () => {
       await auth.confirmStripeCheckout('cs_123', customFetch as unknown as typeof fetch);
 
       expect(customFetch).toHaveBeenCalledWith(
-        'https://api.test.com/v1/account/stripe/confirm-checkout',
+        'https://api.test.com/legacy/v1/account/stripe/confirm-checkout',
         expect.objectContaining({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -872,7 +872,7 @@ describe('BridgeAuth', () => {
         globalThis.fetch = originalFetch;
       }
       expect(globalFetch).toHaveBeenCalledWith(
-        'https://api.test.com/v1/account/stripe/confirm-checkout',
+        'https://api.test.com/legacy/v1/account/stripe/confirm-checkout',
         expect.objectContaining({ method: 'POST' }),
       );
       expect(refreshSpy).toHaveBeenCalledTimes(1);

@@ -1,4 +1,4 @@
-import { PRODUCTION_API_BASE_URL } from '../api-address.js';
+import { legacyApiBase, PRODUCTION_API_BASE_URL } from '../api-address.js';
 import { createLogger } from '../logger.js';
 import { ManagementHttpClient } from '../management-http.js';
 import type { ManagementConfig } from '../management-types.js';
@@ -45,7 +45,8 @@ export class BridgeManagement {
   constructor(config: ManagementConfig) {
     const logger = createLogger(config.debug ?? false);
     const http = new ManagementHttpClient(
-      config.baseUrl ?? DEFAULT_BASE_URL,
+      // The management API is today's paths: the old API, under /legacy (TBP-1279).
+      legacyApiBase(config.baseUrl ?? DEFAULT_BASE_URL),
       config.apiKey,
       logger,
     );

@@ -1,3 +1,4 @@
+import { legacyApiBase } from '../api-address.js';
 // SDK telemetry batcher (TBP-157).
 //
 // Wires the BridgeFlags hooks (`onEval`, `onDiscover`, `onIdentify`) to the
@@ -95,7 +96,7 @@ export class TelemetryBatcher {
 
   constructor(cfg: TelemetryBatcherConfig) {
     this.cfg = {
-      apiBaseUrl: cfg.apiBaseUrl.replace(/\/+$/, ''),
+      apiBaseUrl: legacyApiBase(cfg.apiBaseUrl),
       apiKey: cfg.apiKey,
       flushIntervalMs: cfg.flushIntervalMs ?? 30_000,
       flushAtSize: cfg.flushAtSize ?? 500,

@@ -1,3 +1,4 @@
+import { bridgeApiRoot } from './api-address.js';
 import { BridgeAuthError, HttpError } from './errors.js';
 import { httpFetch } from './http.js';
 import type { Logger } from './logger.js';
@@ -274,6 +275,7 @@ export class TeamRest {
       throw new BridgeAuthError('Not authenticated. Please log in first.', 'UNAUTHENTICATED');
     }
     const headers: Record<string, string> = signedIn ? { Authorization: `Bearer ${tokens.accessToken}` } : {};
-    return httpFetch<T>(`${this.config.apiBaseUrl.replace(/\/+$/, '')}${path}`, { method, headers, ...(body === undefined ? {} : { body }) }, this.logger);
+    // Bridge 2027's own API, at the root, never under /legacy (TBP-1279).
+    return httpFetch<T>(`${bridgeApiRoot(this.config.apiBaseUrl)}${path}`, { method, headers, ...(body === undefined ? {} : { body }) }, this.logger);
   }
 }

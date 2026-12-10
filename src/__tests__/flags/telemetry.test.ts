@@ -55,7 +55,7 @@ describe('TelemetryBatcher — config + lifecycle', () => {
     b.attach(bridge);
     bridge.flag('dark_mode', false);
     await b.flush();
-    expect(calls[0].url).toBe('https://api.test.local/v1/flags/eval-events');
+    expect(calls[0].url).toBe('https://api.test.local/legacy/v1/flags/eval-events');
   });
 
   it('stop() forces a final flush', async () => {

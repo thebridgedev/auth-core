@@ -24,6 +24,13 @@ import {
   TROUBLESHOOTING_PAGE_URL,
 } from './fixtures/realtime-troubleshooting-anchors.js';
 
+/** Today's path of a call, which must go to the old API under /legacy (TBP-1279); any other is no route here. */
+const todaysPath = (url: string): string => {
+  const path = new URL(url).pathname;
+  return path.startsWith('/legacy/') ? path.slice('/legacy'.length) : `not under /legacy: ${path}`;
+};
+
+
 // ── Harness (same shapes as realtime.status.test.ts) ────────────────────────
 
 class FakeWebSocket implements WebSocketLike {
@@ -58,7 +65,7 @@ type Responder = (init: any) => { status: number; body?: unknown };
 
 function mkFetch(routes: Record<string, Responder>): typeof fetch {
   return (async (url: string, init: any) => {
-    const r = routes[new URL(url).pathname];
+    const r = routes[todaysPath(url)];
     const { status, body } = r ? r(init) : { status: 404, body: { message: 'Not Found' } };
     return { ok: status >= 200 && status < 300, status, json: async () => body } as unknown as Response;
   }) as unknown as typeof fetch;

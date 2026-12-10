@@ -368,7 +368,7 @@ describe('QuotaStore', () => {
       await vi.advanceTimersByTimeAsync(1000);
 
       expect(mockHttpFetch).toHaveBeenCalledTimes(1);
-      expect(mockHttpFetch.mock.calls[0][0]).toBe('https://api.example.com/usage/quota/ai_completions');
+      expect(mockHttpFetch.mock.calls[0][0]).toBe('https://api.example.com/legacy/usage/quota/ai_completions');
       expect(store.get('ai_completions')!.used).toBe(120);
     });
 

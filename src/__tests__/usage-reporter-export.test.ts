@@ -24,7 +24,7 @@ describe('UsageReporter barrel export (TBP-697)', () => {
 
     expect(fetchFn).toHaveBeenCalledTimes(1);
     const [url, init] = fetchFn.mock.calls[0];
-    expect(url).toBe('https://api.example.com/usage/gauge/projects');
+    expect(url).toBe('https://api.example.com/legacy/usage/gauge/projects');
     expect(init.method).toBe('PUT');
     expect(JSON.parse(init.body)).toEqual({ value: 3 });
   });
