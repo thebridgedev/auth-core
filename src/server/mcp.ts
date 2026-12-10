@@ -27,7 +27,8 @@
  */
 import { Discovery } from '../core/discovery.js';
 import { BridgeError } from '../core/errors.js';
-import { platformFetch, withoutRedirects, type Fetch } from '../core/http.js';
+import { platformFetch, withClientHeader, withoutRedirects, type Fetch } from '../core/http.js';
+import { clientHeaderValue } from '../core/packages.js';
 import { REVOCATION_LANES } from '../core/routes.js';
 import { secureUrl } from '../core/urls.js';
 import {
@@ -185,6 +186,11 @@ export type McpCheck = { readonly ok: true; readonly caller: McpCaller; readonly
 export interface McpGuardOptions {
   /** The app's issuer, as for the browser SDK. */
   readonly issuer: string;
+  /**
+   * The app's own key, as `createBridgeServer` takes it. Keep it on the server. The app's revocation list is read with it:
+   * Bridge serves the list to the app's own key only, and no token is accepted without the list.
+   */
+  readonly appKey: string;
   /** The MCP endpoint's address, exactly as assistants are given it: `https://acme.example/mcp`. */
   readonly resource: string;
   /** A name for the endpoint that an assistant may show. */
@@ -303,7 +309,7 @@ function callerOf(actor: VerifiedActor, kind: 'assistant' | 'app'): McpCaller {
  * The guard in MCP mode for one endpoint of one app.
  *
  * ```ts
- * const guard = bridgeMcpGuard({ issuer, resource: 'https://acme.example/mcp' });
+ * const guard = bridgeMcpGuard({ issuer, appKey: process.env.BRIDGE_APP_KEY!, resource: 'https://acme.example/mcp' });
  * const answer = await guard.check(request);
  * if (!answer.ok) return guard.refusalResponse(answer.refusal);
  * answer.caller.userId; answer.caller.workspaceId; answer.caller.privileges;
@@ -311,13 +317,17 @@ function callerOf(actor: VerifiedActor, kind: 'assistant' | 'app'): McpCaller {
  */
 export function bridgeMcpGuard(options: McpGuardOptions): McpGuard {
   if (!options) throw new BridgeError('misconfigured', 'bridgeMcpGuard: options are required.');
+  if (typeof options.appKey !== 'string' || options.appKey === '') {
+    throw new BridgeError('misconfigured', "bridgeMcpGuard needs the app key (`appKey`): Bridge serves the app's revocation list to its own key only, and no token is accepted without that list.");
+  }
   const doc = protectedResourceMetadata(options);
   const resource = doc.resource;
   const metadataUrl = protectedResourceMetadataUrl(resource);
   const metadataPaths = protectedResourceMetadataPaths(resource);
   const acceptAppTokens = options.acceptAppTokens ?? true;
   const log = options.log ?? (() => {});
-  const fetchFn = options.fetch ?? platformFetch();
+  // Every request to Bridge that carries a credential names auth-core's version (Bridge-Client).
+  const fetchFn = withClientHeader(options.fetch ?? platformFetch(), clientHeaderValue(undefined), originOf(options.issuer));
   const guardedFetch = withoutRedirects(fetchFn);
   const discovery = new Discovery(options.issuer, fetchFn, { retryMinMs: options.discoveryRetryMs ?? 1000 });
 
@@ -351,6 +361,8 @@ export function bridgeMcpGuard(options: McpGuardOptions): McpGuard {
       lanes,
       keySet,
       fetch: guardedFetch,
+      // With the app key, which alone may read the app's list.
+      headers: { 'x-api-key': options.appKey },
       ...(options.maxLagMs === undefined ? {} : { maxLagMs: options.maxLagMs }),
       ...(options.revocationIntervalMs === undefined ? {} : { intervalMs: options.revocationIntervalMs }),
       ...(options.log === undefined ? {} : { log: options.log }),
@@ -459,4 +471,13 @@ export function bridgeMcpGuard(options: McpGuardOptions): McpGuard {
       puller?.stop();
     },
   };
+}
+
+/** The issuer's origin, where `Bridge-Client` goes. */
+function originOf(issuer: string): string {
+  try {
+    return new URL(issuer).origin;
+  } catch {
+    return '';
+  }
 }

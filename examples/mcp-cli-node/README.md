@@ -17,6 +17,7 @@ cd examples/mcp-cli-node && npm install
 
 # 2. Start Acme
 export BRIDGE_ISSUER=http://localhost:3000/identity-access/apps/<app id>
+export BRIDGE_APP_KEY=<the app's key>   # token checks read the app's revocation list with it
 npm start                      # PORT=4000, RESOURCE=http://localhost:4000/mcp by default
 
 # 3. In another terminal, the CLI
@@ -43,6 +44,7 @@ In development only assistants on your own machine can reach a `localhost` endpo
 | Variable | Means | Default |
 |---|---|---|
 | `BRIDGE_ISSUER` | The app's issuer | required |
+| `BRIDGE_APP_KEY` | The app's key: the server reads the app's revocation list with it (Bridge serves it to the app's own key only) | required |
 | `PORT` | Where Acme listens | `4000` |
 | `RESOURCE` | The MCP endpoint's address, exactly as assistants are given it | `http://localhost:$PORT/mcp` |
 | `ACME_URL` | Where the CLI finds Acme | `http://localhost:$PORT` |

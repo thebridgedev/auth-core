@@ -633,8 +633,9 @@ describe('server: gauges, strict limits and quotas', () => {
     expect(() => server.usage.set(actor, 'projects', -1)).toThrow(BridgeError);
     expect(() => server.usage.set(actor, 'projects', Number.NaN)).toThrow(BridgeError);
     expect(() => server.usage.set(actor, 'Projects', 1)).toThrow(BridgeError);
+    // Without the app key no token is checked at all: the actor is the keyed server's.
     const keyless = await setUp({ appKey: '' });
-    const keylessActor = await keyless.server.verify(withBearer(await personToken(keyless.ring)));
+    const keylessActor = actor;
     expect(() => keyless.server.usage.set(keylessActor, 'projects', 1)).toThrow(/app key/);
     await server.close();
     await keyless.server.close();
@@ -798,8 +799,11 @@ describe('server: gauges, strict limits and quotas', () => {
   });
 
   it('needs the app key, and a workspace, to hold or read a limit', async () => {
+    // Without the app key no token is checked at all: the actor comes from a server that has one.
+    const keyed = await setUp();
+    const keylessActor = await keyed.server.verify(withBearer(await personToken(keyed.ring)));
+    await keyed.server.close();
     const keyless = await setUp({ appKey: '' });
-    const keylessActor = await keyless.server.verify(withBearer(await personToken(keyless.ring)));
     await expect(keyless.server.usage.hold(keylessActor, 'projects')).rejects.toMatchObject({ kind: 'misconfigured' });
     await expect(keyless.server.usage.quota(keylessActor, 'projects')).rejects.toMatchObject({ kind: 'misconfigured' });
     await keyless.server.close();
@@ -830,60 +834,61 @@ describe('server: gauges, strict limits and quotas', () => {
   });
 });
 
-describe('the packages a server runs (TBP-1048)', () => {
-  const SEEN = `${ORIGIN}/v2/app-registry/packages-seen`;
-  const offering = {
-    issuer: ISSUER,
-    token_endpoint: `${ORIGIN}/v2/identity-access/apps/${APP}/token`,
-    introspection_endpoint: `${ORIGIN}/v2/identity-access/apps/${APP}/introspect`,
-    jwks_uri: JWKS,
-    bridge_app: APP,
-    bridge_access_token_audience: AUDIENCE,
-    bridge_revocation_lanes: Object.fromEntries(LANES.map((lane) => [lane, `${LIST}/${lane}`])),
-    bridge_endpoints: { '2': { sign_in: `${ORIGIN}/v2/identity-access/apps/${APP}/sign-in`, accounts: `${ORIGIN}/v2/accounts`, billing: `${ORIGIN}/v2/billing`, flags: `${ORIGIN}/v2/flags`, packages_seen: SEEN } },
-  };
+describe('the packages a server runs, and its revocation list read with the app key (TBP-1048, TBP-1257)', () => {
   const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-  it('says its packages once at start, with the app key and no sign-in, and auth-core only when none is named', async () => {
-    const { requests, server } = await setUp({ metadata: offering, packages: [{ name: 'bridge-nestjs', version: '1.0.0-alpha.8' }, { name: 'auth-core', version: '9.9.9' }], respond: (request) => (request.url === SEEN ? new Response(null, { status: 202 }) : undefined) });
-    await server.ready;
-    await settled();
-    const said = requests.filter((each) => each.url === SEEN);
-    expect(said.map((each) => each.body)).toEqual([{ package: 'bridge-nestjs', version: '1.0.0-alpha.8' }]);
-    expect(said[0]!.headers.get('x-api-key')).toBe('app-key-1');
-    expect(said[0]!.headers.get('authorization')).toBeNull();
+  it('names its packages in Bridge-Client on every request to Bridge with the app key, outermost first, then auth-core; never on a request without a credential', async () => {
+    const { requests, server, ring } = await setUp({ packages: [{ name: 'bridge-nestjs', version: '1.0.0-alpha.11' }, { name: 'auth-core', version: '9.9.9' }] });
+    await server.verify(withBearer(await personToken(ring)));
+    const lanes = requests.filter((each) => each.url.startsWith(`${LIST}/`));
+    expect(lanes.length).toBeGreaterThan(0);
+    for (const each of lanes) expect(each.headers.get('bridge-client')).toBe(`bridge-nestjs/1.0.0-alpha.11 auth-core/${VERSION}`);
+    // The metadata and the key set take no credential: no header, so nothing about them changes.
+    for (const each of requests.filter((request) => request.url.endsWith('/openid-configuration') || request.url === JWKS)) expect(each.headers.get('bridge-client')).toBeNull();
+    // No report of its own any more: the packages come with each request.
+    expect(requests.some((each) => each.url.endsWith('/packages-seen'))).toBe(false);
     await server.close();
-
-    const alone = await setUp({ metadata: offering, respond: (request) => (request.url === SEEN ? new Response(null, { status: 202 }) : undefined) });
-    await alone.server.ready;
-    await settled();
-    expect(alone.requests.filter((each) => each.url === SEEN).map((each) => each.body)).toEqual([{ package: 'auth-core', version: VERSION }]);
-    await alone.server.close();
   });
 
-  it('says nothing without the app key or to an issuer that lists no such endpoint, and a failure never breaks the start', async () => {
-    const keyless = await setUp({ metadata: offering, appKey: undefined as unknown as string });
-    await keyless.server.ready;
-    await settled();
-    expect(keyless.requests.some((each) => each.url === SEEN)).toBe(false);
-    await keyless.server.close();
+  it('reads every lane of the revocation list with the app key, never without it', async () => {
+    const { requests, server, ring } = await setUp();
+    await server.verify(withBearer(await personToken(ring)));
+    const lanes = requests.filter((each) => each.url.startsWith(`${LIST}/`));
+    expect(new Set(lanes.map((each) => each.url.split('?')[0]))).toEqual(new Set(LANES.map((lane) => `${LIST}/${lane}`)));
+    for (const each of lanes) expect(each.headers.get('x-api-key')).toBe('app-key-1');
+    await server.close();
+  });
 
-    const quiet = await setUp();
-    await quiet.server.ready;
-    await settled();
-    expect(quiet.requests.some((each) => each.url.endsWith('/packages-seen'))).toBe(false);
-    await quiet.server.close();
-
+  it('without the app key checks no token at all: every check is refused as misconfigured and no lane is read; flags for visitors and the start still work', async () => {
     const logged: string[] = [];
-    const failing = await setUp({ metadata: offering, log: (message) => logged.push(message), respond: (request) => (request.url === SEEN ? new Response(null, { status: 500 }) : undefined) });
-    await failing.server.ready;
+    const { requests, server, ring } = await setUp({ appKey: undefined as unknown as string, log: (message) => logged.push(message) });
+    await server.ready;
+    const answer = await server.check(withBearer(await personToken(ring)));
+    expect(answer.ok).toBe(false);
+    if (!answer.ok) expect(answer.error.code).toBe('misconfigured');
+    await expect(server.verify(withBearer(await personToken(ring)))).rejects.toMatchObject({ code: 'misconfigured' });
     await settled();
-    await settled();
-    expect(logged.filter((each) => each.includes('could not be said'))).toHaveLength(1);
-    await failing.server.close();
+    expect(requests.some((each) => each.url.startsWith(`${LIST}/`))).toBe(false);
+    expect(logged.filter((each) => each.includes('No app key'))).toHaveLength(1);
+    await server.close();
+  });
+
+  it('never sends the app key to a lane the issuer lists on another origin', async () => {
+    const elsewhere = {
+      issuer: ISSUER,
+      jwks_uri: JWKS,
+      bridge_app: APP,
+      bridge_access_token_audience: AUDIENCE,
+      bridge_revocation_lanes: Object.fromEntries(LANES.map((lane) => [lane, `https://lists.example/${lane}`])),
+      bridge_endpoints: { '2': { sign_in: `${ORIGIN}/v2/identity-access/apps/${APP}/sign-in`, accounts: `${ORIGIN}/v2/accounts`, billing: `${ORIGIN}/v2/billing`, flags: `${ORIGIN}/v2/flags` } },
+    };
+    const { requests, server, ring } = await setUp({ metadata: elsewhere });
+    const answer = await server.check(withBearer(await personToken(ring)));
+    expect(answer.ok).toBe(false);
+    expect(requests.some((each) => each.url.startsWith('https://lists.example/'))).toBe(false);
+    await server.close();
   });
 });
-
 describe('server.require (D3) against the real verifier: the person rows of the backend credentials reference (TBP-412)', () => {
   const refusalOf = (pending: Promise<unknown>) => pending.then(() => null, (error: unknown) => error as BridgeRefusal);
 

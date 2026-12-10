@@ -3,7 +3,7 @@ import { createBilling } from './billing.js';
 import { BillingGate, watchLock, type BillingGateState } from './billing-gate.js';
 import { Discovery, type DiscoveryOptions, type Endpoints, type IssuerMetadata } from './core/discovery.js';
 import { BridgeError } from './core/errors.js';
-import { platformFetch, withTimeout, type Fetch } from './core/http.js';
+import { platformFetch, withClientHeader, withTimeout, type Fetch } from './core/http.js';
 import { defaultStorage, type BridgeStorage } from './core/storage.js';
 import { originOf, secureUrl } from './core/urls.js';
 import { Emitter, type Readable } from './core/util.js';
@@ -23,9 +23,7 @@ import { createLogout } from './logout.js';
 import { signInPlaceOf } from './sign-in-place.js';
 import { createSignIn } from './sign-in.js';
 import { createDeviceSignIn } from './device-sign-in.js';
-import { ROUTES } from './core/routes.js';
-import { call } from './core/http.js';
-import { packagesToSay } from './core/packages.js';
+import { clientHeaderValue } from './core/packages.js';
 
 export interface BridgeOptions {
   /**
@@ -110,9 +108,10 @@ export interface BridgeOptions {
   /** How the issuer's metadata is read again after a failure. */
   readonly discovery?: DiscoveryOptions;
   /**
-   * The packages built on this one, such as `{ name: 'bridge-svelte', version: '1.0.0-alpha.19' }`: each is said to Bridge
-   * once when the client starts, so the app's command center shows which packages and versions it runs. auth-core itself
-   * is said only when no package is named: through a plugin it is the plugin's part. Information only; nothing waits for it, and a failure is never an error.
+   * The packages built on this one, such as `{ name: 'bridge-svelte', version: '1.0.0-alpha.19' }`: every request to
+   * Bridge that carries the person's token names them, then auth-core, in the `Bridge-Client` header, so the
+   * app's command center shows which packages and versions it runs. Information only: Bridge never decides on it, and it
+   * costs no extra request (those requests are preflighted for their token anyway).
    */
   readonly packages?: readonly { readonly name: string; readonly version: string }[];
   /** For tests: Web Locks, or null for none. */
@@ -178,7 +177,8 @@ function afterReady<T extends object>(api: T, started: () => Promise<void>): T {
 export function createBridge(options: BridgeOptions) {
   if (typeof options?.issuer !== 'string' || options.issuer === '') throw new BridgeError('misconfigured', 'createBridge needs the issuer: the address from the app\'s settings in Bridge.');
   const issuer = options.issuer;
-  const fetchFn = withTimeout(options.fetch ?? platformFetch(), options.timeoutMs);
+  // Every request to Bridge that carries a credential names the packages this client runs (Bridge-Client).
+  const fetchFn = withTimeout(withClientHeader(options.fetch ?? platformFetch(), clientHeaderValue(options.packages), issuerOrigin(issuer)), options.timeoutMs);
   const storage = options.storage ?? defaultStorage();
   const events = new Emitter<BridgeEvents>();
   const discovery = new Discovery(issuer, fetchFn, options.discovery);
@@ -264,7 +264,6 @@ export function createBridge(options: BridgeOptions) {
     session.events.on(name, (value) => events.emit(name, value as never));
   }
   session.events.on('signed-in', whoChanged);
-  session.events.on('signed-in', () => void reportPackages());
   session.events.on('signed-out', whoChanged);
   session.events.on('workspace-changed', whoChanged);
   live.on('*', (notice) => {
@@ -303,35 +302,10 @@ export function createBridge(options: BridgeOptions) {
       // The restore's sign-in may have started this read already: one read per page load.
       void gate.refreshUnlessRead();
       void live.start();
-      void reportPackages();
     })().finally(() => {
       starting = null;
     });
     return starting;
-  }
-  /**
-   * Tells Bridge, once per start, which Bridge packages and versions this client runs (the plugin built on auth-core, or
-   * auth-core itself when none names itself): one small call per package,
-   * with the person's token, as soon as someone is signed in (at the start, or at the first sign-in), never waited for. An
-   * issuer that lists no such endpoint (an older Bridge) is not called; a failed call is dropped and never an error.
-   */
-  let reported = false;
-  async function reportPackages(): Promise<void> {
-    if (reported || session.state.get().status !== 'signed-in') return;
-    const found = discovery.current();
-    if (found === null || !found.offers(ROUTES.packageSeen)) return;
-    reported = true;
-    const url = found.url(ROUTES.packageSeen);
-    let token: string;
-    try {
-      token = await session.accessToken();
-    } catch {
-      reported = false;
-      return;
-    }
-    for (const each of packagesToSay(options.packages)) {
-      void call(fetchFn, url, { method: 'POST', token, body: { package: each.name, version: each.version } }).catch(() => undefined);
-    }
   }
   function retryLater(error: unknown): void {
     onError(error);
@@ -540,3 +514,12 @@ export function createBridge(options: BridgeOptions) {
 }
 
 export type Bridge = ReturnType<typeof createBridge>;
+
+/** The issuer's origin, where `Bridge-Client` goes; an issuer that is not a URL names none (and fails at discovery). */
+function issuerOrigin(issuer: string): string {
+  try {
+    return new URL(issuer).origin;
+  } catch {
+    return '';
+  }
+}

@@ -23,6 +23,40 @@ export interface CallOptions {
   readonly timeoutMs?: number;
 }
 
+/**
+ * The header that names the Bridge packages and versions a client runs: `<package>/<version>`, separated by
+ * spaces, outermost first, such as `bridge-svelte/1.0.0-alpha.39 auth-core/1.0.0-alpha.34`. Bridge notes it for the app
+ * once a request is accepted, so the app's command center shows what it runs. Information only: Bridge never decides on
+ * it, and what a browser says is whatever the page says.
+ */
+export const CLIENT_HEADER = 'Bridge-Client';
+
+/**
+ * The same fetch, adding {@link CLIENT_HEADER} to each request to Bridge (`origin`, the issuer's) that carries a
+ * credential (`Authorization` or `x-api-key`), unless it names one already. Only those: they are not simple requests,
+ * so a browser preflights them anyway, and the header costs no extra round-trip; a request without a credential (a
+ * public route) stays as it was, and a request anywhere else (the app's own API, through `bridge.fetch`) never gets it.
+ */
+export function withClientHeader(fetchFn: Fetch, value: string, origin: string): Fetch {
+  return ((input: Parameters<Fetch>[0], init?: Parameters<Fetch>[1]) => {
+    const isRequest = typeof Request !== 'undefined' && input instanceof Request;
+    let target: string;
+    try {
+      target = new URL(isRequest ? (input as Request).url : String(input)).origin;
+    } catch {
+      return fetchFn(input, init);
+    }
+    if (target !== origin) return fetchFn(input, init);
+    const given = init?.headers ?? (isRequest ? (input as Request).headers : undefined);
+    const headers = new Headers(given);
+    if ((!headers.has('authorization') && !headers.has('x-api-key')) || headers.has(CLIENT_HEADER)) return fetchFn(input, init);
+    // A plain object stays a plain object, as callers and tests read it.
+    if (given !== undefined && !(given instanceof Headers) && !Array.isArray(given)) return fetchFn(input, { ...init, headers: { ...given, [CLIENT_HEADER]: value } });
+    headers.set(CLIENT_HEADER, value);
+    return fetchFn(input, { ...init, headers });
+  }) as Fetch;
+}
+
 /** How long a call to Bridge may take, answer included, before it gives up: the management client's own figure. */
 export const DEFAULT_TIMEOUT_MS = 10_000;
 

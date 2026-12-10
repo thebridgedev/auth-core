@@ -86,7 +86,6 @@
         "live": "https://bridge.test/v2/live",
         "live_visitor": "https://bridge.test/v2/live/apps/app-1",
         "live_connection": "https://bridge.test/v2/live/apps/app-1/connection",
-        "packages_seen": "https://bridge.test/v2/app-registry/packages-seen",
         "events_and_logs": "https://bridge.test/v2/events-and-logs",
         "invites": "https://bridge.test/v2/identity-access/invites",
         "invite_preview": "https://bridge.test/v2/identity-access/apps/app-1/invites/preview",

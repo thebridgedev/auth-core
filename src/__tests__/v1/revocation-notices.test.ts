@@ -172,9 +172,9 @@ describe('createBridgeServer: the revocation list by Live notices (TBP-1255)', (
     await server.close();
   });
 
-  it('polls, and asks for no ticket, when told to, without the app key, when the issuer offers no Live, or when Live is off for the app', async () => {
+  it('polls, and asks for no ticket, when told to, when the issuer offers no Live, or when Live is off for the app', async () => {
     vi.stubGlobal('WebSocket', FakeSocket);
-    for (const options of [{ revocationUpdates: 'polling' as const }, { appKey: '' }, { live: 'none' as const }]) {
+    for (const options of [{ revocationUpdates: 'polling' as const }, { live: 'none' as const }]) {
       const { server, ring, requests } = await setUp(options);
       await server.verify(withBearer(await personToken(ring)));
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -190,6 +190,17 @@ describe('createBridgeServer: the revocation list by Live notices (TBP-1255)', (
     expect(FakeSocket.made).toEqual([]);
     await server.close();
     expect(() => createBridgeServer({ issuer: ISSUER, revocationUpdates: 'sometimes' as never })).toThrow(/revocationUpdates/);
+  });
+
+  it('never follows the list without the app key: no polling fallback, no ticket, no lane read, and every check refused (TBP-1257)', async () => {
+    vi.stubGlobal('WebSocket', FakeSocket);
+    const { server, ring, requests } = await setUp({ appKey: '' });
+    await expect(server.verify(withBearer(await personToken(ring)))).rejects.toMatchObject({ code: 'misconfigured' });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(server.status()).toBeNull();
+    expect(FakeSocket.made).toEqual([]);
+    expect(requests.filter((request) => request.url.endsWith('/server-ticket') || request.url.startsWith(`${LIST}/`))).toEqual([]);
+    await server.close();
   });
 
   it('reads a notice as a lane and its number, and anything else as "fetch every lane"', () => {

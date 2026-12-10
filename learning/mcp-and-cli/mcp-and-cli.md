@@ -20,7 +20,8 @@ npm install @nebulr-group/bridge-auth-core@alpha
 import { bridgeMcpGuard } from '@nebulr-group/bridge-auth-core/server';
 import { bridgeMcpMiddleware } from '@nebulr-group/bridge-auth-core/server/node';
 
-const guard = bridgeMcpGuard({ issuer: process.env.BRIDGE_ISSUER!, resource: 'https://acme.example/mcp', resourceName: 'Acme' });
+// The app key reads the app's revocation list, which Bridge serves to the app's own key only.
+const guard = bridgeMcpGuard({ issuer: process.env.BRIDGE_ISSUER!, appKey: process.env.BRIDGE_APP_KEY!, resource: 'https://acme.example/mcp', resourceName: 'Acme' });
 ```
 
 Then, in a Node `http` server or an Express-style app, put the middleware in front of the endpoint **and** of the well-known paths (mounting it app-wide is simplest):

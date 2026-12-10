@@ -66,7 +66,6 @@ export type EndpointName =
   | 'live'
   | 'live_visitor'
   | 'live_connection'
-  | 'packages_seen'
   | 'events_and_logs'
   | 'approval_requests'
   | 'approvals'
@@ -126,7 +125,6 @@ export const CONTRACT_PATHS: Readonly<Record<EndpointName, string>> = {
   live: '/v2/live',
   live_visitor: '/v2/live/apps/{appId}',
   live_connection: '/v2/live/apps/{appId}/connection',
-  packages_seen: '/v2/app-registry/packages-seen',
   events_and_logs: '/v2/events-and-logs',
   approval_requests: '/v2/identity-access/approval-requests',
   approvals: '/v2/identity-access/approvals',
@@ -336,8 +334,6 @@ export const ROUTES = {
   // From the app's server, with its key: a join ticket for the app's server channel, where Bridge says when the app's
   // revocation list changed. The key goes only here; the ticket alone goes to Live.
   liveServerTicket: route('POST', 'live', '/server-ticket'),
-  // Which Bridge package and version runs: said once each time the client starts, with the person's token. Information only.
-  packageSeen: route('POST', 'packages_seen'),
   // The passkey association files for the app's registered native apps: public, next to the sign-in options.
   passkeyFiles: route('GET', 'sign_in_options', '/passkey-files'),
 } as const satisfies Readonly<Record<string, Route>>;

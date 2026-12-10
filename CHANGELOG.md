@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **The revocation list is read with the app key (TBP-1257).** Bridge now serves an app's revocation list to that app's own key only, so the server reads every lane with `x-api-key`, and only on the issuer's own origin (a lane listed anywhere else is refused as misconfigured, and the key is never sent there). Breaking, allowed while alpha: `createBridgeServer` without `appKey` no longer polls the list without a key; it checks no token at all, and every `check`, `verify` and `require` is refused as `misconfigured` (logged once at start). Flags for visitors, the passkey files and the start itself work as before. `bridgeMcpGuard` now takes `appKey` and will not start without it. The polling fallback stays for edge and serverless runtimes, Node before 22 and while Live cannot be reached, always with the key.
+
+### Added
+
+- **`Bridge-Client` on every request that carries a credential (TBP-1257).** The browser client (with the person's token) and the server (with the app key) name the Bridge packages and versions they run, outermost first, then auth-core: `bridge-svelte/1.0.0-alpha.39 auth-core/1.0.0-alpha.34`, from `packages` as before. Only to the issuer's origin, and only beside `Authorization` or `x-api-key`, so a browser request that is simple today stays simple and one with a token is preflighted once, as it already was; `bridge.fetch` to the app's own API never carries it. Information only: Bridge never decides on it.
+
+### Removed
+
+- **The packages report (`packages_seen`, TBP-1257).** The client no longer posts `POST /v2/app-registry/packages-seen` at start or sign-in, and the server no longer posts it with the app key: Bridge reads the packages from `Bridge-Client` instead, and has removed that route. The `packages` option stays, and now fills the header. The fake issuer no longer answers the route.
+
 ## [1.0.0-alpha.33] - 2026-12-09
 
 ### Changed

@@ -26,6 +26,7 @@ const ISSUER = `${ORIGIN}/identity-access/apps/${APP}`;
 const BRIDGE_ISSUER = `${ORIGIN}/identity-access/apps/app-bridge`;
 const AUDIENCE = `${ORIGIN}/api`;
 const RESOURCE = 'https://acme.example/mcp';
+const APP_KEY = 'app-key-mcp';
 const LIST = `${ORIGIN}/v2/lanes`;
 const JWKS = `${ORIGIN}/v2/identity-access/apps/${APP}/jwks.json`;
 const LANES = ['identity-access', 'accounts', 'billing', 'app-registry'] as const;
@@ -45,14 +46,21 @@ async function setUp(options: Partial<McpGuardOptions> = {}) {
     bridge_revocation_lanes: Object.fromEntries(LANES.map((lane) => [lane, `${LIST}/${lane}`])),
     bridge_endpoints: { '2': { sign_in: `${ORIGIN}/v2/identity-access/apps/${APP}/sign-in`, accounts: `${ORIGIN}/v2/accounts` } },
   };
+  const keysSent: (string | null)[] = [];
   const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new Request(input, init).url;
+    const request = new Request(input, init);
+    const url = request.url;
     if (url === `${ISSUER}/.well-known/openid-configuration`) return Response.json(metadata);
+    // Bridge serves an app's lanes to its own key only (TBP-1257).
+    if (url.startsWith(`${LIST}/`)) {
+      keysSent.push(request.headers.get('x-api-key'));
+      if (request.headers.get('x-api-key') !== APP_KEY) return new Response(null, { status: 401 });
+    }
     return list.fetch(input, init);
   }) as typeof fetch;
-  const guard = bridgeMcpGuard({ issuer: ISSUER, resource: RESOURCE, resourceName: 'Acme', fetch: fetchFn, ...options });
-  const normal = createBridgeServer({ issuer: ISSUER, fetch: fetchFn });
-  return { ring, list, guard, normal, fetchFn };
+  const guard = bridgeMcpGuard({ issuer: ISSUER, appKey: APP_KEY, resource: RESOURCE, resourceName: 'Acme', fetch: fetchFn, ...options });
+  const normal = createBridgeServer({ issuer: ISSUER, appKey: APP_KEY, fetch: fetchFn });
+  return { ring, list, guard, normal, fetchFn, keysSent };
 }
 
 /** A token as Identity and Access issues it. `audience` is the MCP endpoint for an assistant's token. */
@@ -259,7 +267,7 @@ describe('MCP mode: which tokens open the endpoint', () => {
   });
 
   it('answers 503, never yes, while the issuer cannot be read', async () => {
-    const guard = bridgeMcpGuard({ issuer: ISSUER, resource: RESOURCE, fetch: (async () => new Response(null, { status: 503 })) as typeof fetch });
+    const guard = bridgeMcpGuard({ issuer: ISSUER, appKey: APP_KEY, resource: RESOURCE, fetch: (async () => new Response(null, { status: 503 })) as typeof fetch });
     const answer = await guard.check(withBearer('a.b.c'));
     expect(answer.ok ? null : answer.refusal.status).toBe(503);
     await guard.close();
@@ -267,10 +275,20 @@ describe('MCP mode: which tokens open the endpoint', () => {
 
   it("refuses to start when the endpoint's address is the app's own audience", async () => {
     const { ring, fetchFn } = await setUp();
-    const guard = bridgeMcpGuard({ issuer: ISSUER, resource: AUDIENCE, fetch: fetchFn });
+    const guard = bridgeMcpGuard({ issuer: ISSUER, appKey: APP_KEY, resource: AUDIENCE, fetch: fetchFn });
     const answer = await guard.check(withBearer(await token(ring, {}, { audience: AUDIENCE })));
     expect(answer.ok ? null : answer.refusal.status).toBe(503);
     await guard.close();
+  });
+
+  it('reads the revocation list with the app key, and will not start without one (TBP-1257)', async () => {
+    const { ring, guard, keysSent } = await setUp();
+    const answer = await guard.check(withBearer(await token(ring, {}, { audience: RESOURCE })));
+    expect(answer.ok).toBe(true);
+    expect(keysSent.length).toBeGreaterThan(0);
+    expect(new Set(keysSent)).toEqual(new Set([APP_KEY]));
+    await guard.close();
+    expect(() => bridgeMcpGuard({ issuer: ISSUER, resource: RESOURCE } as never)).toThrow(/app key/);
   });
 });
 

@@ -48,16 +48,17 @@ function mcpServerFor() {
 }
 
 /**
- * @param {{ issuer: string, resource: string, fetch?: typeof fetch, log?: (message: string, details?: object) => void }} options
+ * @param {{ issuer: string, appKey: string, resource: string, fetch?: typeof fetch, log?: (message: string, details?: object) => void }} options
  */
 export function createAcmeApp(options) {
-  const { issuer, resource } = options;
+  const { issuer, appKey, resource } = options;
   const extra = options.fetch ? { fetch: options.fetch } : {};
   // The one line in front of /mcp.
-  const guard = bridgeMcpGuard({ issuer, resource, resourceName: 'Acme', ...extra });
+  // Both read the app's revocation list with the app key, which alone may read it (TBP-1257).
+  const guard = bridgeMcpGuard({ issuer, appKey, resource, resourceName: 'Acme', ...extra });
   const protectMcp = bridgeMcpMiddleware(guard);
   // The normal guard, for the API.
-  const bridge = createBridgeServer({ issuer, ...extra });
+  const bridge = createBridgeServer({ issuer, appKey, ...extra });
   const mcpPath = new URL(resource).pathname;
 
   async function handle(req, res) {

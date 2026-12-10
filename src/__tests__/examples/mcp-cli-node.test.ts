@@ -56,7 +56,7 @@ describe.skipIf(!installed)('the plain Node example', () => {
     base = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
     const path = resolve(example, 'app.mjs');
     const { createAcmeApp } = (await import(/* @vite-ignore */ path)) as { createAcmeApp: (options: unknown) => typeof app };
-    app = createAcmeApp({ issuer: ISSUER, resource: `${base}/mcp`, fetch: fetchFn });
+    app = createAcmeApp({ issuer: ISSUER, appKey: 'app-key-example', resource: `${base}/mcp`, fetch: fetchFn });
   });
 
   afterAll(async () => {

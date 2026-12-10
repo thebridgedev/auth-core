@@ -10,22 +10,25 @@
  * not when its token expires. While the list cannot be read, checks answer
  * `unavailable` (503), never yes.
  *
- * With the app key, on a server that can hold a connection, the list is
- * followed the recommended way: Bridge says over Live when it changed and the
- * server fetches it then, with a safety fetch once a minute
- * (`revocationUpdates: 'live'`). On edge and serverless runtimes,
- * without the app key, or while Live cannot be reached, it is polled every
- * few seconds instead, as `revocationUpdates: 'polling'` always does.
+ * The list is read with the app key (`x-api-key`): Bridge serves an app's
+ * revocation list to that app's own key only, so token checks need
+ * `appKey`; without it every check is refused as misconfigured, never let in.
+ * On a server that can hold a connection, the list is followed the
+ * recommended way: Bridge says over Live when it changed and the server
+ * fetches it then, with a safety fetch once a minute
+ * (`revocationUpdates: 'live'`). On edge and serverless runtimes, or while
+ * Live cannot be reached, it is polled every few seconds instead, as
+ * `revocationUpdates: 'polling'` always does.
  *
  * Runs on Node and edge runtimes: it uses only `fetch` and Web Crypto.
  */
 import { Discovery, type Endpoints, type IssuerMetadata } from '../core/discovery.js';
 import { BridgeError } from '../core/errors.js';
-import { call, platformFetch, withTimeout, withoutRedirects, type Fetch } from '../core/http.js';
+import { call, platformFetch, withClientHeader, withTimeout, withoutRedirects, type Fetch } from '../core/http.js';
 import { REVOCATION_LANES, ROUTES } from '../core/routes.js';
 import { randomId } from '../core/util.js';
 import { fallbackType, FlagSet, resultsOf, type Hint } from '../flags.js';
-import { packagesToSay } from '../core/packages.js';
+import { clientHeaderValue } from '../core/packages.js';
 import { requireCaller, type RequireOptions } from './require.js';
 import { passkeyFilesOf, type PasskeyFiles } from './passkey-files.js';
 import { canHoldConnection, liveRevocationNotices } from './revocation-notices.js';
@@ -62,7 +65,11 @@ export interface Actor {
 export interface BridgeServerOptions {
   /** The issuer, as for the browser SDK. */
   readonly issuer: string;
-  /** The app's own key, for counting usage. Keep it on the server. */
+  /**
+   * The app's own key. Keep it on the server. Token checks need it: the app's revocation list is read with it, as Bridge
+   * serves the list to the app's own key only; without it every check is refused (`misconfigured`). Counting
+   * usage, a workspace's flags and limits need it too.
+   */
   readonly appKey?: string;
   /**
    * The audience Bridge's access tokens name. Read from the issuer's
@@ -85,9 +92,9 @@ export interface BridgeServerOptions {
    * How the revocation list is followed:
    * - `'live'` (the default, and the recommended way): Bridge says over Live
    *   when the list changed, and the server fetches it then, within about a
-   *   second, plus a safety fetch once a minute. Needs the app key and a
-   *   server that holds a connection; on edge and serverless runtimes, and
-   *   whenever Live cannot be reached, the list is polled instead, by itself.
+   *   second, plus a safety fetch once a minute. Needs a server that holds a
+   *   connection; on edge and serverless runtimes, and whenever Live cannot be
+   *   reached, the list is polled instead, by itself.
    * - `'polling'`: fetch every `revocationIntervalMs` while tokens are checked.
    *
    * Either way the signed list is the only proof: a notice only makes the
@@ -123,9 +130,8 @@ export interface BridgeServerOptions {
   readonly log?: (message: string, details?: Record<string, unknown>) => void;
   /**
    * The packages built on this one, such as `{ name: 'bridge-nestjs', version: '1.0.0-alpha.8' }`, as `createBridge` takes
-   * them: with the app key, the server says them to Bridge once when it starts, so the app's command center shows the
-   * backend without anyone signing in. auth-core itself is said only when no package is named. Information only; nothing
-   * waits for it, and a failure is logged once and dropped. Without the app key nothing is said.
+   * them: every request to Bridge with the app key names them, then auth-core, in the `Bridge-Client` header,
+   * so the app's command center shows the backend without anyone signing in. Information only: Bridge never decides on it.
    */
   readonly packages?: readonly { readonly name: string; readonly version: string }[];
 }
@@ -318,7 +324,8 @@ export function createBridgeServer(options: BridgeServerOptions) {
   if (options.appKey && typeof window !== 'undefined' && typeof document !== 'undefined') {
     throw new BridgeError('misconfigured', 'createBridgeServer holds the app key and runs only on a server, never in a browser.');
   }
-  const givenFetch = options.fetch ?? platformFetch();
+  // Every request to Bridge that carries a credential names the packages this server runs (Bridge-Client).
+  const givenFetch = withClientHeader(options.fetch ?? platformFetch(), clientHeaderValue(options.packages), issuerOrigin(options.issuer));
   const fetchFn = withTimeout(givenFetch, options.timeoutMs);
   // The key set, the revocation lanes and key introspection are read only where the metadata says, never via a redirect.
   const guardedFetch = withoutRedirects(givenFetch);
@@ -336,10 +343,12 @@ export function createBridgeServer(options: BridgeServerOptions) {
   const discovery = new Discovery(options.issuer, fetchFn, { retryMinMs: options.discoveryRetryMs ?? 1000 });
   let settingUp: Promise<void> | null = null;
 
-  /** Whether the list is followed by Live's notices: asked for, with the app key, where a connection can be held. */
+  /** The app key, which the revocation list is read with; null without one, when no token can be checked. */
+  const appKey = options.appKey === undefined || options.appKey === '' ? null : options.appKey;
+
+  /** Whether the list is followed by Live's notices: asked for, where a connection can be held. */
   function listensForNotices(): boolean {
     if (revocationUpdates === 'polling') return false;
-    if (options.appKey === undefined || options.appKey === '') return false;
     return canHoldConnection();
   }
 
@@ -360,44 +369,35 @@ export function createBridgeServer(options: BridgeServerOptions) {
       lanes[lane] = url;
     }
     const keySet = createKeySet({ url: jwksUrl, fetch: guardedFetch });
-    const made = createRevocationPuller({
-      appId: found.appId,
-      lanes,
-      keySet,
-      fetch: guardedFetch,
-      ...(options.maxLagMs === undefined ? {} : { maxLagMs: options.maxLagMs }),
-      ...(options.revocationIntervalMs === undefined ? {} : { intervalMs: options.revocationIntervalMs }),
-      ...(options.log === undefined ? {} : { log: options.log }),
-      ...(listensForNotices() ? { notices: liveRevocationNotices({ endpoints: () => discovery.get(), fetch: fetchFn, appKey: options.appKey as string, ...(options.log === undefined ? {} : { log: options.log }) }) } : {}),
-    }).start();
+    // The list is read with the app key, and only where the issuer is: no key, no list, and no token passes.
+    if (appKey === null) options.log?.('No app key: the revocation list cannot be read, so every token check is refused. Pass `appKey`.');
+    else assertLanesAtIssuer(lanes, options.issuer);
+    const made =
+      appKey === null
+        ? null
+        : createRevocationPuller({
+            appId: found.appId,
+            lanes,
+            keySet,
+            fetch: guardedFetch,
+            headers: { 'x-api-key': appKey },
+            ...(options.maxLagMs === undefined ? {} : { maxLagMs: options.maxLagMs }),
+            ...(options.revocationIntervalMs === undefined ? {} : { intervalMs: options.revocationIntervalMs }),
+            ...(options.log === undefined ? {} : { log: options.log }),
+            ...(listensForNotices() ? { notices: liveRevocationNotices({ endpoints: () => discovery.get(), fetch: fetchFn, appKey, ...(options.log === undefined ? {} : { log: options.log }) }) } : {}),
+          }).start();
     verifier = createCredentialVerifier({
       appId: found.appId,
       issuer: found.issuer,
       audience,
       keySet,
       ...(found.endpoints.introspect === undefined ? {} : { introspectionUrl: found.endpoints.introspect }),
-      revocationCheck: made.check,
+      revocationCheck: made === null ? noRevocationList : made.check,
       fetch: guardedFetch,
       ...(options.log === undefined ? {} : { log: options.log }),
     });
     puller = made;
     metadata = found;
-    void sayPackages(endpoints);
-  }
-
-  // Which Bridge packages this server runs: said once, as soon as the metadata is read, with the app key, so a
-  // backend shows in the app's command center without a sign-in. Never waited for; a failure is logged once and dropped.
-  async function sayPackages(endpoints: Endpoints): Promise<void> {
-    const apiKey = options.appKey;
-    if (apiKey === undefined || apiKey === '' || !endpoints.offers(ROUTES.packageSeen)) return;
-    const url = endpoints.url(ROUTES.packageSeen);
-    const said = await Promise.allSettled(
-      packagesToSay(options.packages).map((each) => call(fetchFn, url, { method: 'POST', apiKey, body: { package: each.name, version: each.version } })),
-    );
-    const failed = said.find((each): each is PromiseRejectedResult => each.status === 'rejected');
-    if (failed !== undefined) {
-      options.log?.('The packages this server runs could not be said to Bridge; they are not sent again.', { error: failed.reason instanceof Error ? failed.reason.message : String(failed.reason) });
-    }
   }
 
   /** Sets up the token checks once the metadata can be read. Calls made while it cannot fail at once, until the next try. */
@@ -428,6 +428,8 @@ export function createBridgeServer(options: BridgeServerOptions) {
       const reason = cause instanceof Error ? cause.message : String(cause);
       return { ok: false, error: new BridgeError('unavailable', `Credentials cannot be checked yet: ${reason}`, { status: 503, code: 'unavailable', cause }) };
     }
+    // Without the app key the revocation list cannot be read: no token or key passes, ever.
+    if (puller === null) return { ok: false, error: noAppKey() };
     const verification = await (verifier as CredentialVerifier).verifyRequest(request);
     if (!verification.ok) {
       const { reason, message } = verification.refusal;
@@ -1088,3 +1090,35 @@ export {
 export { approvalFlag, createApprovals } from './approvals.js';
 export type { ApprovalRequest, ApprovalResult, ApprovalSubject, ApprovalsOptions, BridgeApprovals } from './approvals.js';
 export type { McpCaller, McpCheck, McpGuard, McpGuardOptions, McpRefusal, McpRequestLike, ProtectedResourceMetadata, ProtectedResourceOptions } from './mcp.js';
+
+/** The issuer's origin, where `Bridge-Client` goes; an issuer that is not a URL names none (and fails at discovery). */
+function issuerOrigin(issuer: string): string {
+  try {
+    return new URL(issuer).origin;
+  } catch {
+    return '';
+  }
+}
+
+/** The app key goes only to the issuer's own origin: a lane listed anywhere else is a misconfigured issuer. */
+function assertLanesAtIssuer(lanes: Readonly<Record<string, string>>, issuer: string): void {
+  const origin = issuerOrigin(issuer);
+  for (const [lane, url] of Object.entries(lanes)) {
+    let at: string;
+    try {
+      at = new URL(url).origin;
+    } catch {
+      at = '';
+    }
+    if (at !== origin) throw new BridgeError('misconfigured', `The issuer's metadata lists the "${lane}" lane of the revocation list on another origin than the issuer's; the app key is never sent there.`);
+  }
+}
+
+/** Without the app key the revocation list cannot be read: a check is never a yes. */
+function noRevocationList(): never {
+  throw new BridgeError('misconfigured', noAppKey().message);
+}
+
+function noAppKey(): BridgeError {
+  return new BridgeError('misconfigured', "Checking tokens needs the app key: pass `appKey`. Bridge serves the app's revocation list to its own key only, and a token is never accepted without that list.", { status: 500, code: 'misconfigured' });
+}
