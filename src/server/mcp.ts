@@ -29,6 +29,7 @@ import { Discovery } from '../core/discovery.js';
 import { BridgeError } from '../core/errors.js';
 import { platformFetch, withClientHeader, withoutRedirects, type Fetch } from '../core/http.js';
 import { clientHeaderValue } from '../core/packages.js';
+import { assertLanesAtIssuer } from './lanes.js';
 import { REVOCATION_LANES } from '../core/routes.js';
 import { secureUrl } from '../core/urls.js';
 import {
@@ -354,6 +355,8 @@ export function bridgeMcpGuard(options: McpGuardOptions): McpGuard {
       if (url === undefined) throw new BridgeError('misconfigured', `The issuer's metadata lists no "${lane}" lane of the revocation list.`);
       lanes[lane] = url;
     }
+    // The app key goes only to the issuer's own origin: a lane listed elsewhere is never fetched.
+    assertLanesAtIssuer(lanes, options.issuer);
     // One key set and one revocation list for both checks: the keys are fetched once, the list followed once.
     const keySet = createKeySet({ url: jwksUrl, fetch: guardedFetch });
     const made = createRevocationPuller({

@@ -29,6 +29,7 @@ import { REVOCATION_LANES, ROUTES } from '../core/routes.js';
 import { randomId } from '../core/util.js';
 import { fallbackType, FlagSet, resultsOf, type Hint } from '../flags.js';
 import { clientHeaderValue } from '../core/packages.js';
+import { assertLanesAtIssuer } from './lanes.js';
 import { requireCaller, type RequireOptions } from './require.js';
 import { passkeyFilesOf, type PasskeyFiles } from './passkey-files.js';
 import { canHoldConnection, liveRevocationNotices } from './revocation-notices.js';
@@ -1097,20 +1098,6 @@ function issuerOrigin(issuer: string): string {
     return new URL(issuer).origin;
   } catch {
     return '';
-  }
-}
-
-/** The app key goes only to the issuer's own origin: a lane listed anywhere else is a misconfigured issuer. */
-function assertLanesAtIssuer(lanes: Readonly<Record<string, string>>, issuer: string): void {
-  const origin = issuerOrigin(issuer);
-  for (const [lane, url] of Object.entries(lanes)) {
-    let at: string;
-    try {
-      at = new URL(url).origin;
-    } catch {
-      at = '';
-    }
-    if (at !== origin) throw new BridgeError('misconfigured', `The issuer's metadata lists the "${lane}" lane of the revocation list on another origin than the issuer's; the app key is never sent there.`);
   }
 }
 

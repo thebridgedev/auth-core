@@ -290,6 +290,30 @@ describe('MCP mode: which tokens open the endpoint', () => {
     await guard.close();
     expect(() => bridgeMcpGuard({ issuer: ISSUER, resource: RESOURCE } as never)).toThrow(/app key/);
   });
+
+  it('never fetches a lane the issuer lists on another origin, so the app key never goes there; checks answer 503', async () => {
+    const sent: { url: string; key: string | null }[] = [];
+    const metadata = {
+      issuer: ISSUER,
+      jwks_uri: `${ORIGIN}/v2/identity-access/apps/${APP}/jwks.json`,
+      bridge_app: APP,
+      bridge_access_token_audience: AUDIENCE,
+      bridge_revocation_lanes: Object.fromEntries(LANES.map((lane) => [lane, `https://lists.example/${lane}`])),
+      bridge_endpoints: { '2': { sign_in: `${ORIGIN}/v2/identity-access/apps/${APP}/sign-in`, accounts: `${ORIGIN}/v2/accounts` } },
+    };
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      sent.push({ url: request.url, key: request.headers.get('x-api-key') });
+      if (request.url === `${ISSUER}/.well-known/openid-configuration`) return Response.json(metadata);
+      return new Response(null, { status: 404 });
+    }) as typeof fetch;
+    const guard = bridgeMcpGuard({ issuer: ISSUER, appKey: APP_KEY, resource: RESOURCE, fetch: fetchFn });
+    const answer = await guard.check(withBearer('a.b.c'));
+    expect(answer.ok ? null : answer.refusal.status).toBe(503);
+    expect(sent.filter((each) => each.url.startsWith('https://lists.example/'))).toEqual([]);
+    expect(sent.filter((each) => each.key !== null)).toEqual([]);
+    await guard.close();
+  });
 });
 
 describe('the normal guard never accepts an assistant token', () => {
