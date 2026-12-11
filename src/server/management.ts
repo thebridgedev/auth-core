@@ -17,7 +17,8 @@
  */
 import { Discovery, type IssuerMetadata } from '../core/discovery.js';
 import { BridgeError } from '../core/errors.js';
-import { call, platformFetch, type Fetch } from '../core/http.js';
+import { call, platformFetch, withClientHeader, type Fetch } from '../core/http.js';
+import { clientHeaderValue, type PackageSeen } from '../core/packages.js';
 
 type Json = Record<string, unknown>;
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -49,6 +50,12 @@ export interface ManagementOptions {
   readonly fetch?: Fetch;
   /** How long one call may take, answer included, before it fails with `network`. @default 10000 */
   readonly timeoutMs?: number;
+  /**
+   * The packages built on this one, such as `{ name: 'bridge-nestjs', version: '1.0.0-alpha.12' }`, as
+   * `createBridgeServer` and `createBridge` take them: every call to Bridge's origin (the issuer's) carries the app
+   * key and names them, then auth-core, in the `Bridge-Client` header. Information only: Bridge never decides on it.
+   */
+  readonly packages?: readonly PackageSeen[];
 }
 
 /** What `events.query` answers for one event, as in 0.8. */
@@ -149,6 +156,7 @@ export function createBridgeManagement(options: ManagementOptions) {
     throw new BridgeError('misconfigured', 'The management client holds the app key and runs only on a server, never in a browser.');
   }
   const fetchFn = options.fetch ?? platformFetch();
+  const clientHeader = clientHeaderValue(options.packages);
   const discovery = options.issuer === undefined ? null : new Discovery(options.issuer, fetchFn);
   const timeoutMs = options.timeoutMs ?? MANAGEMENT_TIMEOUT_MS;
 
@@ -160,8 +168,7 @@ export function createBridgeManagement(options: ManagementOptions) {
     return (await (discovery as Discovery).get({ now: true })).metadata;
   }
 
-  async function base(area: ManagementArea): Promise<string> {
-    const { endpoints } = await metadata();
+  function baseIn({ endpoints }: IssuerMetadata, area: ManagementArea): string {
     const listed = area === 'events-and-logs' ? endpoints.events_and_logs : area === 'accounts' ? endpoints.accounts : area === 'billing' ? endpoints.billing : area === 'flags' ? endpoints.flags : undefined;
     if (listed !== undefined) return listed.replace(/\/+$/, '');
     if (area === 'communication' || area === 'identity-access' || area === 'events-and-logs' || area === 'app-registry') {
@@ -173,7 +180,8 @@ export function createBridgeManagement(options: ManagementOptions) {
   }
 
   async function send<T = Json>(method: Method, area: ManagementArea, path: string, request: ManagementRequest = {}): Promise<{ body: T; etag: string | null }> {
-    const url = new URL(`${await base(area)}${path}`);
+    const issued = await metadata();
+    const url = new URL(`${baseIn(issued, area)}${path}`);
     for (const [name, value] of Object.entries(request.query ?? {})) if (value !== undefined) url.searchParams.set(name, String(value));
     const headers: Record<string, string> = {};
     if (request.workspace !== undefined) headers['Bridge-Workspace'] = request.workspace;
@@ -181,7 +189,10 @@ export function createBridgeManagement(options: ManagementOptions) {
     if (request.ifMatch !== undefined) headers['If-Match'] = ifMatchOf(request.ifMatch);
     const signal = AbortSignal.timeout(timeoutMs);
     try {
-      const answer = await call<T>(fetchFn, url.href, { method, apiKey: options.appKey, headers, signal, ...(request.body === undefined ? {} : { body: request.body }) });
+      // Every call carries the app key, so each one to Bridge's origin (the issuer's) names the packages (Bridge-Client);
+      // an address the metadata lists elsewhere gets the key, as before, but never the header.
+      const sending = withClientHeader(fetchFn, clientHeader, issuerOrigin(issued.issuer));
+      const answer = await call<T>(sending, url.href, { method, apiKey: options.appKey, headers, signal, ...(request.body === undefined ? {} : { body: request.body }) });
       return { body: answer.body, etag: answer.etag };
     } catch (cause) {
       if (signal.aborted && !(cause instanceof BridgeError)) throw new BridgeError('network', `Bridge did not answer within ${String(timeoutMs)} ms.`, { cause });
@@ -486,3 +497,12 @@ export function createBridgeManagement(options: ManagementOptions) {
 }
 
 export type BridgeManagement = ReturnType<typeof createBridgeManagement>;
+
+/** The issuer's origin, where `Bridge-Client` goes; an issuer that is not a URL names none. */
+function issuerOrigin(issuer: string): string {
+  try {
+    return new URL(issuer).origin;
+  } catch {
+    return '';
+  }
+}

@@ -368,6 +368,8 @@ await mgmt.flags.toggle('beta-banner', true);
 const events = await mgmt.events.query({ type: 'accounts.member_added', since: '24h' });
 ```
 
+A package built on auth-core passes its own name and version as `packages` (`[{ name: 'bridge-nestjs', version }]`), as it does to `createBridgeServer`: every call, which always carries the app key, names them in `Bridge-Client`, only to the issuer's origin. A package with its own client for Bridge's API wraps its fetch with `bridgeClientFetch({ issuer, packages })` from the same entry, which adds the header by the same rule.
+
 | Area | Calls |
 |---|---|
 | `workspaces` (also `tenants`) | `list`, `get`, `create`, `update`, `delete`, `restore`, `suspend`, `resume`, `setSubscription` |

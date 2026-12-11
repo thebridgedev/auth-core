@@ -28,7 +28,7 @@ import { call, platformFetch, withClientHeader, withTimeout, withoutRedirects, t
 import { REVOCATION_LANES, ROUTES } from '../core/routes.js';
 import { randomId } from '../core/util.js';
 import { fallbackType, FlagSet, resultsOf, type Hint } from '../flags.js';
-import { clientHeaderValue } from '../core/packages.js';
+import { clientHeaderValue, type PackageSeen } from '../core/packages.js';
 import { assertLanesAtIssuer } from './lanes.js';
 import { requireCaller, type RequireOptions } from './require.js';
 import { passkeyFilesOf, type PasskeyFiles } from './passkey-files.js';
@@ -1066,6 +1066,17 @@ export function createBridgeServer(options: BridgeServerOptions) {
 }
 
 export type BridgeServer = ReturnType<typeof createBridgeServer>;
+
+/**
+ * A fetch for a package's own calls to Bridge (a NestJS or Express management client) that names `packages`, then
+ * auth-core, in the `Bridge-Client` header, by the rule `createBridgeServer` and `createBridgeManagement` follow: only
+ * on a request to the issuer's origin, only beside a credential (`Authorization` or `x-api-key`), and never over a
+ * `Bridge-Client` the request names already. Everything else goes through unchanged. Information only: Bridge never
+ * decides on it.
+ */
+export function bridgeClientFetch(options: { readonly issuer: string; readonly packages?: readonly PackageSeen[]; readonly fetch?: Fetch }): Fetch {
+  return withClientHeader(options.fetch ?? platformFetch(), clientHeaderValue(options.packages), issuerOrigin(options.issuer));
+}
 
 export { createBridgeManagement, MANAGEMENT_TIMEOUT_MS } from './management.js';
 export type { BridgeManagement, Change, EventQuery, EventResult, FlagFields, ManagedFlag, ManagementArea, ManagementOptions, ManagementRequest, Revision } from './management.js';

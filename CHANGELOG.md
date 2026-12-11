@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [1.0.0-alpha.35] - 2026-12-11
+
+### Added
+
+- **`packages` on `createBridgeManagement` (TBP-1288).** The management client now names the Bridge packages it runs in `Bridge-Client`, as the browser client and the server already do: the packages given, outermost first, then auth-core (`bridge-nestjs/1.0.0-alpha.12 auth-core/1.0.0-alpha.35`), on every call to the issuer's origin. Every call carries the app key; one to an address the metadata lists on another origin still gets the key, as before, but never the header. Without `packages` it says `auth-core/<version>` alone. Information only: Bridge never decides on it. Same name and shape as on `createBridge` and `createBridgeServer`; in the naming table's "To add" (TBP-840).
+- **`bridgeClientFetch({ issuer, packages, fetch })` (`/server`, TBP-1288).** For a package with its own client for Bridge's API (bridge-nestjs's management client, and a port's): a fetch that adds `Bridge-Client` by the same rule as the rest of auth-core, only to the issuer's origin, only beside `Authorization` or `x-api-key`, never over a `Bridge-Client` already named. In the naming table's "To add".
+
 ## [1.0.0-alpha.34] - 2026-12-10
 
 ### Changed
