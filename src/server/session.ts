@@ -47,14 +47,15 @@ export interface ServerSessionOptions {
 export interface ResolvedSession {
   /** Who is signed in, read from the verified access token; null when the session ended or cannot be checked now. */
   readonly actor: Actor | null;
-  /** The person's email, from the same verified token; null when it names none. */
-  readonly email: string | null;
   /**
    * The `Authorization` value to put on the request before `require` and the flag reads run (`Bearer <access token>`),
    * or null. After an ended session it is still the old token, so `require` answers `revoked` as for any bearer.
    */
   readonly authorization: string | null;
-  /** The `Set-Cookie` lines to add to the response: new cookies after a refresh, or the session's cookies cleared. */
+  /**
+   * A string array of `Set-Cookie` lines, one cookie each, to add to the response as they are (one `Set-Cookie` header
+   * per line): new cookies after a renewal, or the session's cookies cleared. Empty when nothing changed.
+   */
   readonly setCookie: readonly string[];
 }
 
@@ -152,7 +153,7 @@ function isTokenAnswer(value: unknown): value is TokenAnswer {
   return typeof answer['access_token'] === 'string' && answer['access_token'] !== '' && typeof answer['expires_in'] === 'number' && (answer['refresh_token'] === undefined || typeof answer['refresh_token'] === 'string');
 }
 
-/** A JWT's payload, unverified: only to see when a token expires or, once `check` verified it, its email. */
+/** A JWT's payload, unverified: only to see when a token expires. */
 function payloadOf(token: string): Record<string, unknown> | null {
   const part = token.split('.')[1];
   if (part === undefined) return null;
@@ -384,7 +385,7 @@ export function createServerSession(deps: SessionDeps) {
   async function start(request: Request, site: Site, endpoints: Endpoints, address: string | undefined): Promise<Response> {
     if (address === undefined && !warnedNoAddress) {
       warnedNoAddress = true;
-      deps.log?.('session.handle got no client address: sign-in starts are limited for all callers together. Pass the address as the second argument.');
+      deps.log?.('session.handle got no client address: sign-in starts are limited for all callers together. Pass it: handle(request, { address }).');
     }
     const allowed = allowStart(address ?? '', Date.now());
     if (!allowed.ok) return refused(refusal(429, 'too-many', 'Too many sign-ins were started from this address; try again in a minute.', { 'Retry-After': String(allowed.retryAfter) }));
@@ -540,7 +541,8 @@ export function createServerSession(deps: SessionDeps) {
    * Answers the session routes under `base`; null for any other request. `address` is the client's address, which
    * sign-in starts are limited by (10 a minute).
    */
-  async function handle(request: Request, address?: string): Promise<Response | null> {
+  async function handle(request: Request, handleOptions: { readonly address?: string } = {}): Promise<Response | null> {
+    const address = handleOptions.address;
     const path = new URL(request.url).pathname;
     if (!path.startsWith(`${base}/`)) return null;
     const name = path.slice(base.length + 1) as RouteName;
@@ -602,13 +604,12 @@ export function createServerSession(deps: SessionDeps) {
     if (access === undefined && sealedRefresh === undefined) return null;
     if (!READS.has(request.method.toUpperCase()) && !sameSite(request, site)) throw crossSite();
 
-    const ended = (authorization: string | null, names = cookies): Opened => ({ state: 'ended', actor: null, email: null, authorization, setCookie: clearLines(site, names) });
-    const unknown = (token: string, setCookie: readonly string[]): Opened => ({ state: 'unavailable', actor: null, email: null, authorization: `Bearer ${token}`, setCookie });
+    const ended = (authorization: string | null, names = cookies): Opened => ({ state: 'ended', actor: null, authorization, setCookie: clearLines(site, names) });
+    const unknown = (token: string, setCookie: readonly string[]): Opened => ({ state: 'unavailable', actor: null, authorization: `Bearer ${token}`, setCookie });
     const verified = async (token: string, setCookie: readonly string[]): Promise<Opened | BridgeError> => {
       const checked = await deps.check({ headers: { authorization: `Bearer ${token}` }, method: 'GET' });
       if (!checked.ok) return checked.error;
-      const email = payloadOf(token)?.['email'];
-      return { state: 'signed-in', actor: checked.actor, email: typeof email === 'string' ? email : null, authorization: `Bearer ${token}`, setCookie };
+      return { state: 'signed-in', actor: checked.actor, authorization: `Bearer ${token}`, setCookie };
     };
 
     const opened = sealedRefresh === undefined ? null : await open(await keys, site.names.refresh, deps.issuer, sealedRefresh);

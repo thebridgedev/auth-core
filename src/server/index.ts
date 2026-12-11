@@ -62,6 +62,8 @@ export interface Actor {
   readonly appId: string;
   /** The workspace's standing, such as `active`. A workspace that is not active can only be read: `check` refuses a person's writes there. */
   readonly standing: string | null;
+  /** The person's email, read from the verified token. Null when the token names none (a key, a job). */
+  readonly email: string | null;
 }
 
 export interface BridgeServerOptions {
@@ -299,6 +301,7 @@ function refusedForGood(error: unknown): boolean {
 
 function publicActor(actor: VerifiedActor): Actor {
   const standing = actor.claims['wst'];
+  const email = actor.claims['email'];
   return Object.freeze({
     kind: actor.kind,
     id: actor.id,
@@ -307,6 +310,7 @@ function publicActor(actor: VerifiedActor): Actor {
     sessionId: actor.credential.sessionId,
     appId: actor.appId,
     standing: typeof standing === 'string' ? standing : null,
+    email: typeof email === 'string' && email !== '' ? email : null,
   });
 }
 
@@ -1081,7 +1085,7 @@ export function createBridgeServer(options: BridgeServerOptions) {
     /**
      * The server sign-in session (`createBridgeServer({ session })`). Off: both answer null.
      *
-     * - `handle(request, address?)`: answers the session routes under `session.base` (`/auth/session/start`,
+     * - `handle(request, { address })`: answers the session routes under `session.base` (`/auth/session/start`,
      *   `/callback`, `/token`, `/workspace`, `/sign-out`) with a `Response`, or null for any other request. `address` is
      *   the client's address, which sign-in starts are limited by (10 a minute).
      * - `resolve(request)`: opens the session for one request: renews the access token when needed, checks it like any
@@ -1090,7 +1094,7 @@ export function createBridgeServer(options: BridgeServerOptions) {
      *   Null when the request brings its own bearer or key (that one wins) or has no session cookie.
      */
     session: {
-      handle: (request: Request, address?: string): Promise<Response | null> => (signInSession === null ? Promise.resolve(null) : signInSession.handle(request, address)),
+      handle: (request: Request, handleOptions: { readonly address?: string } = {}): Promise<Response | null> => (signInSession === null ? Promise.resolve(null) : signInSession.handle(request, handleOptions)),
       resolve: (request: Request): Promise<ResolvedSession | null> => (signInSession === null ? Promise.resolve(null) : signInSession.resolve(request)),
     },
     /** How the revocation list is followed, for a health check. */

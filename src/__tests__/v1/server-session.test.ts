@@ -78,7 +78,7 @@ async function prepare(row: SessionRow): Promise<Prepared> {
   }
   if (scenario === 'start-over-limit') {
     const { bridge, server } = await setUp();
-    for (let i = 0; i < 10; i += 1) expect((await server.session.handle(requestTo('/auth/session/start', null, { method: 'POST', body: {} }), '198.51.100.9'))?.status).toBe(200);
+    for (let i = 0; i < 10; i += 1) expect((await server.session.handle(requestTo('/auth/session/start', null, { method: 'POST', body: {} }), { address: '198.51.100.9' }))?.status).toBe(200);
     return { bridge, server, request: send(null, { body: {} }), address: '198.51.100.9' };
   }
   if (scenario.startsWith('callback-') || scenario === 'sign-in-over-session') {
@@ -89,7 +89,7 @@ async function prepare(row: SessionRow): Promise<Prepared> {
       await signIn(bridge, server, jar);
       oldSession = [...bridge.sessions.keys()][0] as string;
     }
-    const started = await server.session.handle(requestTo('/auth/session/start', jar, { method: 'POST', body: { returnTo: scenario === 'callback-bad-return' ? 'https://evil.test/x' : '/dashboard' } }), '203.0.113.7');
+    const started = await server.session.handle(requestTo('/auth/session/start', jar, { method: 'POST', body: { returnTo: scenario === 'callback-bad-return' ? 'https://evil.test/x' : '/dashboard' } }), { address: '203.0.113.7' });
     jar.take(started as Response);
     const { request } = (await (started as Response).json()) as { request: string };
     const back = new URL(bridge.approve(request));
@@ -224,7 +224,7 @@ describe('server session: the conformance rows (auth-core is the reference)', ()
     const response =
       row.target === 'person' || row.target === 'keys-only'
         ? await appRoute(server, request, row.target === 'keys-only' ? { accept: 'api_token', featureFlag: 'reports' } : {})
-        : ((await server.session.handle(request, prepared.address ?? '203.0.113.7')) as Response);
+        : ((await server.session.handle(request, { address: prepared.address ?? '203.0.113.7' })) as Response);
     const text = await response.clone().text();
     const body = (text === '' ? {} : JSON.parse(text)) as Record<string, unknown>;
     expect({ status: response.status, code: body['code'] }, text).toEqual({ status: row.status, code: row.code ?? body['code'] });
@@ -327,7 +327,7 @@ describe('server session: cookies', () => {
   it.each([['http://localhost:5173'], ['http://127.0.0.1:3000'], ['http://[::1]:8080']])('on %s: plain names, no Secure', async (origin) => {
     const { bridge, server } = await setUp();
     const jar = new Jar();
-    const started = (await server.session.handle(requestTo('/auth/session/start', jar, { method: 'POST', at: origin, origin, body: {} }), '127.0.0.1')) as Response;
+    const started = (await server.session.handle(requestTo('/auth/session/start', jar, { method: 'POST', at: origin, origin, body: {} }), { address: '127.0.0.1' })) as Response;
     expect(started.status).toBe(200);
     jar.take(started);
     const { request } = (await started.json()) as { request: string };
@@ -356,7 +356,7 @@ describe('server session: cookies', () => {
     const names: string[] = [];
     for (let i = 0; i < 4; i += 1) {
       const before = new Set(jar.cookies.keys());
-      jar.take((await server.session.handle(requestTo('/auth/session/start', jar, { method: 'POST', body: {} }), '203.0.113.7'))!);
+      jar.take((await server.session.handle(requestTo('/auth/session/start', jar, { method: 'POST', body: {} }), { address: '203.0.113.7' }))!);
       names.push([...jar.cookies.keys()].find((name) => !before.has(name)) as string);
       await tick(2);
     }
@@ -394,18 +394,18 @@ describe('server session: cookies', () => {
 describe('server session: the routes', () => {
   it('start answers the request and the hosted page; without a hosted page, no address', async () => {
     const { server } = await setUp();
-    const started = (await server.session.handle(requestTo('/auth/session/start', null, { method: 'POST', body: { returnTo: '/x' } }), '203.0.113.7'))!;
+    const started = (await server.session.handle(requestTo('/auth/session/start', null, { method: 'POST', body: { returnTo: '/x' } }), { address: '203.0.113.7' }))!;
     expect(started.headers.get('cache-control')).toBe('no-store');
     const body = (await started.json()) as { request: string; url: string };
     expect(body.url).toBe(`https://bridge.test/sign-in/${APP}/?request=${body.request}`);
     const { server: embedded } = await setUp({}, { hostedPage: false });
-    const plain = (await embedded.session.handle(requestTo('/auth/session/start', null, { method: 'POST', body: {} }), '203.0.113.7'))!;
+    const plain = (await embedded.session.handle(requestTo('/auth/session/start', null, { method: 'POST', body: {} }), { address: '203.0.113.7' }))!;
     expect(await plain.json()).toMatchObject({ url: null });
   });
 
   it('start calls Bridge with the app key, a PKCE challenge and the registered return; the page never sees the verifier', async () => {
     const { bridge, server } = await setUp();
-    const started = (await server.session.handle(requestTo('/auth/session/start', null, { method: 'POST', body: {} }), '203.0.113.7'))!;
+    const started = (await server.session.handle(requestTo('/auth/session/start', null, { method: 'POST', body: {} }), { address: '203.0.113.7' }))!;
     const call = bridge.calls.find((each) => each.path.endsWith('/sign-in-requests'));
     expect(call).toMatchObject({ apiKey: 'app-key-1', body: { code_challenge_method: 'S256', redirect_uri: `${APP_ORIGIN}/auth/session/callback` } });
     const text = await started.text();
@@ -434,7 +434,7 @@ describe('server session: the routes', () => {
   it('a callback used twice is refused the second time', async () => {
     const { bridge, server } = await setUp();
     const jar = new Jar();
-    const started = (await server.session.handle(requestTo('/auth/session/start', jar, { method: 'POST', body: {} }), '203.0.113.7'))!;
+    const started = (await server.session.handle(requestTo('/auth/session/start', jar, { method: 'POST', body: {} }), { address: '203.0.113.7' }))!;
     jar.take(started);
     const back = new URL(bridge.approve(((await started.json()) as { request: string }).request));
     const flowJar = jar.copy();
@@ -501,7 +501,7 @@ describe('server session: the routes', () => {
 
   it('the start limit counts per address', async () => {
     const { server } = await setUp();
-    const startFrom = (address: string) => server.session.handle(requestTo('/auth/session/start', null, { method: 'POST', body: {} }), address);
+    const startFrom = (address: string) => server.session.handle(requestTo('/auth/session/start', null, { method: 'POST', body: {} }), { address });
     for (let i = 0; i < 10; i += 1) await startFrom('192.0.2.1');
     expect((await startFrom('192.0.2.1'))?.status).toBe(429);
     expect((await startFrom('192.0.2.2'))?.status).toBe(200);
@@ -663,7 +663,7 @@ describe('server session: setup', () => {
 
   it('uses session.origin behind a proxy that hides it', async () => {
     const { bridge, server } = await setUp({ session: { secret: SECRET_A, origin: APP_ORIGIN } });
-    const started = (await server.session.handle(requestTo('/auth/session/start', null, { method: 'POST', at: 'http://10.0.0.5:3000', body: {} }), '203.0.113.7'))!;
+    const started = (await server.session.handle(requestTo('/auth/session/start', null, { method: 'POST', at: 'http://10.0.0.5:3000', body: {} }), { address: '203.0.113.7' }))!;
     expect(started.status).toBe(200);
     const { request } = (await started.json()) as { request: string };
     expect(bridge.request(request)?.redirectUri).toBe(`${APP_ORIGIN}/auth/session/callback`);

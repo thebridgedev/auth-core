@@ -293,7 +293,7 @@ The lower-level calls:
 ```ts
 export async function handle(request: Request) {
   const actor = await bridge.verify(request); // the credential only: throws BridgeError, 401, or 503 while The Bridge cannot be checked
-  // actor: { kind, id, personId, workspaceId, sessionId, appId, standing }
+  // actor: { kind, id, personId, workspaceId, sessionId, appId, standing, email }
 
   // A person's token, or an API key (x-api-key) that Bridge evaluates for the key's privileges.
   // An app key can name the workspace whose plan applies: forRequest(request, {}, { workspace }).
@@ -362,7 +362,7 @@ const bridge = createBridgeServer({ issuer, appKey, session: { secret: [sessionS
 
 // Once per request, before anything else (the framework packages do this for you).
 export async function handle(request: Request, clientAddress: string) {
-  const answered = await bridge.session.handle(request, clientAddress); // the routes under /auth/session
+  const answered = await bridge.session.handle(request, { address: clientAddress }); // the routes under /auth/session
   if (answered) return answered;
 
   const resolved = await bridge.session.resolve(request); // null: no session cookie, or the request has its own bearer or key
@@ -381,7 +381,7 @@ export async function handle(request: Request, clientAddress: string) {
 - **The request's own credential wins.** A request with `Authorization` or `x-api-key` is left alone, so backends and scripts are answered exactly as before.
 - **Cross-site.** The session routes, and any write that is known only by the cookies, need the app's own `Origin` (or `Sec-Fetch-Site: same-origin`); otherwise `403 cross-site`. `start` is limited to 10 a minute per client address (`429 too-many`).
 - **Secrets.** The cookies are sealed with the app's own `session.secret` list, separate from the app key: at least one entry, each at least 32 characters (for example 32 random bytes, base64). The first seals and every one opens, so put a new one first to rotate without signing anyone out. Changing the app key signs nobody out. Without it, `createBridgeServer` refuses to start (`[bridge] createBridgeServer: session mode needs a secret …`).
-- **The page.** `createBridge({ issuer, serverSession: true })` takes the page's 5-minute access tokens from `/auth/session/token` (or the path given instead of `true`), switches workspace and signs out through the server, keeps nothing in `localStorage`, and never trades a code.
+- **The page.** `createBridge({ issuer, serverSession: true })` takes the page's 5-minute access tokens from `/auth/session/token` (or the path given instead of `true`, which must equal the server's `session.base`), switches workspace and signs out through the server, keeps nothing in `localStorage`, and never trades a code.
 - **Lifetime.** The refresh cookie lives to the session's absolute end, at most 30 days; a longer end is held to 30 days and warned about once.
 - **Behind a proxy** that hides the public address, pass `session: { origin: 'https://app.example.com' }`.
 - **Edge runtimes.** The session uses only `fetch` and Web Crypto.

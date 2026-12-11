@@ -27,10 +27,10 @@ const bridge = createBridgeServer({ issuer: process.env.BRIDGE_ISSUER, appKey: p
 On the page, turn on server session mode in the browser client:
 
 ```ts
-const bridge = createBridge({ issuer, serverSession: true }); // or the path of the routes, when session.base moved them
+const bridge = createBridge({ issuer, serverSession: true }); // or a path, which must equal the server's session.base
 ```
 
-It takes the page's 5-minute access tokens from `POST /auth/session/token`, switches workspace through `/workspace` and signs out through `/sign-out`. It keeps nothing in `localStorage` (the keys of a session the browser kept itself before are removed), never trades a sign-in code, and tabs still share one session. When a sign-out could not reach Bridge, the page is signed out and an `error` event says the session may still be open there.
+`serverSession` is `true` for the routes at `/auth/session`, or a path that must equal the server's `session.base` when that moved them. It takes the page's 5-minute access tokens from `POST /auth/session/token`, switches workspace through `/workspace` and signs out through `/sign-out`. It keeps nothing in `localStorage` (the keys of a session the browser kept itself before are removed), never trades a sign-in code, and tabs still share one session. When a sign-out could not reach Bridge, the page is signed out and an `error` event says the session may still be open there.
 
 Register `https://<your app>/auth/session/callback` as a sign-in return of the app (on `http://localhost` any port works for an app in Development mode).
 
@@ -39,7 +39,7 @@ Then, once per request, before your routes:
 ```ts
 export async function handle(request: Request, clientAddress: string): Promise<Response> {
   // 1. The session routes.
-  const answered = await bridge.session.handle(request, clientAddress);
+  const answered = await bridge.session.handle(request, { address: clientAddress });
   if (answered) return answered;
 
   // 2. The session for this request.
@@ -54,7 +54,7 @@ export async function handle(request: Request, clientAddress: string): Promise<R
   if (resolved?.authorization) headers.set('authorization', resolved.authorization);
 
   // 3. Your routes, with the same calls as for any bearer.
-  const response = await routes({ headers, method: request.method, actor: resolved?.actor ?? null, email: resolved?.email ?? null });
+  const response = await routes({ headers, method: request.method, actor: resolved?.actor ?? null });
 
   // 4. New or cleared cookies.
   for (const line of resolved?.setCookie ?? []) response.headers.append('set-cookie', line);
@@ -78,12 +78,11 @@ const flags = await bridge.flags.forRequest({ headers });
 
 | Field | What it is |
 |---|---|
-| `actor` | Who is signed in, read from the verified access token. Null when the session ended or cannot be checked right now. |
-| `email` | The person's email, from the same verified token. |
+| `actor` | Who is signed in, read from the verified access token, with the person's `email`. Null when the session ended or cannot be checked right now. |
 | `authorization` | `Bearer <access token>` to put on the request. After an ended session it is still the old token, so `require` answers `401 revoked`, as for any bearer. |
-| `setCookie` | The `Set-Cookie` lines to add: new cookies after a renewal, or the session's cookies cleared. |
+| `setCookie` | A string array of `Set-Cookie` lines, one cookie each, to add to the response as they are: new cookies after a renewal, or the session's cookies cleared. Empty when nothing changed. |
 
-Put the session state (never a token) into what the page is built with: the actor's id, the workspace and the email. A token is never part of rendered output.
+Put the session state (never a token) into what the page is built with: the actor's id, workspace and email. A token is never part of rendered output.
 
 ## The cookies
 

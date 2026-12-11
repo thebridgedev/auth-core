@@ -63,7 +63,7 @@ export async function appRoute(server: BridgeServer, request: Request, options: 
     const headers = new Headers(request.headers);
     if (resolved?.authorization) headers.set('authorization', resolved.authorization);
     const actor = await server.require({ headers, method: request.method }, options);
-    response = Response.json({ caller: actor?.kind ?? null, id: actor?.id ?? null, email: resolved?.actor ? resolved.email : null });
+    response = Response.json({ caller: actor?.kind ?? null, id: actor?.id ?? null, email: resolved?.actor?.email ?? null });
   } catch (error) {
     if (!(error instanceof BridgeRefusal)) throw error;
     response = error.response();
@@ -74,7 +74,7 @@ export async function appRoute(server: BridgeServer, request: Request, options: 
 
 /** Signs a person in through the session routes, as the page and Bridge's sign-in steps do. */
 export async function signIn(bridge: SessionStandIn, server: BridgeServer, jar: Jar, options: { person?: Person; returnTo?: string; address?: string } = {}): Promise<Response> {
-  const started = await server.session.handle(requestTo('/auth/session/start', jar, { method: 'POST', body: { returnTo: options.returnTo ?? '/dashboard' } }), options.address ?? '203.0.113.7');
+  const started = await server.session.handle(requestTo('/auth/session/start', jar, { method: 'POST', body: { returnTo: options.returnTo ?? '/dashboard' } }), { address: options.address ?? '203.0.113.7' });
   if (started === null || started.status !== 200) throw new Error(`start answered ${String(started?.status)}: ${await started?.text()}`);
   jar.take(started);
   const { request } = (await started.json()) as { request: string };
