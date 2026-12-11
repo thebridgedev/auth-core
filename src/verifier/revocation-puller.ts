@@ -23,8 +23,10 @@ import type { RevocationCheck, RevocationVerdict } from './revocation.js';
  * numbered entry, and every verifier follows the list and refuses what it
  * names within seconds.
  *
- * The puller keeps a copy in memory and, every few seconds, fetches only the
- * entries it has not seen yet. It checks every entry's signature against the
+ * The puller keeps a copy in memory and, every few seconds while tokens are
+ * being checked, fetches only the entries it has not seen yet. While nothing
+ * is checked it fetches once a minute, so an idle server costs Bridge almost
+ * nothing; the first check after a quiet spell fetches before it decides. It checks every entry's signature against the
  * app's published keys and never accepts an unsigned or altered one. Each
  * page of the list carries a checkpoint signed with the lane's key, saying
  * how far the lane goes and when; how far behind the copy is counts from that
@@ -39,8 +41,35 @@ import type { RevocationCheck, RevocationVerdict } from './revocation.js';
  * a while (a process that was frozen between invocations, for example)
  * fetches before it decides.
  *
+ * With `notices`, the puller also listens for Bridge's "the list
+ * changed" notice and fetches as soon as one arrives, and otherwise only once
+ * every `safetyIntervalMs` (a minute): a server that holds a connection to
+ * Bridge's Live no longer asks the list every few seconds. A notice is only a
+ * reason to fetch sooner. It never marks the copy as current and never moves
+ * how far behind it counts: that is the signed checkpoints' alone, so a
+ * forged, replayed, late or missing notice can never make a revoked
+ * credential pass. A lost notice costs at most one safety interval; while
+ * the notices' connection is down the puller polls as without them.
+ *
  * Uses only `fetch` and Web Crypto, so it runs on servers and at the edge.
  */
+
+/**
+ * A hint that the list changed: one lane now goes up to `seq`, or (`all`)
+ * something changed and every lane should be fetched. Never proof of
+ * anything: the puller only fetches sooner because of it.
+ */
+export type RevocationNotice = { readonly lane: string; readonly seq: number } | { readonly all: true };
+
+/**
+ * Where a puller hears that the list changed, such as Bridge's Live server
+ * channel (`createBridgeServer` makes one from the app key). `listen` starts
+ * listening and returns the function that stops it; `connected` says whether
+ * notices can arrive right now, and the puller polls while they cannot.
+ */
+export interface RevocationNotices {
+  listen(handlers: { readonly notice: (notice: RevocationNotice) => void; readonly connected: (connected: boolean) => void }): () => void;
+}
 
 /** Thrown by a puller's check while its copy of the list cannot be trusted. The verifier refuses with `unavailable`. */
 export class RevocationListUnavailableError extends Error {
@@ -68,13 +97,33 @@ export interface RevocationPullerOptions {
    * `jwks`. Pass the same one to the verifier so the keys are fetched once.
    */
   keySet?: KeySet;
-  /** How often to fetch new entries. @default 2000 */
+  /**
+   * How often to fetch new entries while tokens are being checked. Every
+   * fetch asks each lane once, and each counts against Bridge's limit of
+   * requests per network address, so a shorter interval costs every server
+   * copy behind the same address. @default 5000
+   */
   intervalMs?: number;
+  /**
+   * How long without a check before the puller counts as idle and fetches
+   * only every `idleIntervalMs`. The next check after that fetches first if
+   * the copy is older than `freshForMs`, then the puller is back to
+   * `intervalMs`. @default 60000
+   */
+  idleAfterMs?: number;
+  /**
+   * How often an idle puller fetches, so its copy never falls below the
+   * oldest entry the list keeps (15 minutes at least). Never shorter than
+   * `intervalMs`. @default 60000
+   */
+  idleIntervalMs?: number;
   /**
    * How long after a fetch that reached the end of every lane the copy is
    * trusted without fetching again. A check on an older copy fetches first
-   * and decides after, so a process that was frozen, or a puller without
-   * `start()`, never answers from what it knew before.
+   * and decides after, so a process that was frozen, an idle puller, or a
+   * puller without `start()`, never answers from what it knew before. This
+   * is the bound on how long a revocation can take to reach a check while
+   * the list answers: 10 seconds by default.
    * @default twice `intervalMs`
    */
   freshForMs?: number;
@@ -104,6 +153,20 @@ export interface RevocationPullerOptions {
    * an app, and must drop it.
    */
   onEntry?: (entry: RevocationEntry) => void;
+  /**
+   * Where to hear that the list changed. While its notices arrive,
+   * the puller fetches when one does, and otherwise only every
+   * `safetyIntervalMs`; while they cannot, it fetches every `intervalMs` as
+   * without them. Never trusted as proof: see {@link RevocationNotices}.
+   */
+  notices?: RevocationNotices;
+  /**
+   * How often a puller that hears notices fetches anyway, so its signed
+   * checkpoints stay fresh and a lost notice is caught. A check then trusts
+   * a copy 15 seconds longer than this before it fetches first.
+   * @default 60000
+   */
+  safetyIntervalMs?: number;
   /** Optional debug logger. Never receives a credential or a header. */
   log?: (message: string, details?: Record<string, unknown>) => void;
   /** The clock, in milliseconds. For tests. @default Date.now */
@@ -139,6 +202,8 @@ export interface RevocationListStatus {
    * could name them. Null when the copy holds every entry that matters.
    */
   readonly refusesIssuedBefore: number | null;
+  /** How the copy is kept up now: `live` while notices arrive, `polling` otherwise. */
+  readonly updates: 'live' | 'polling';
   readonly lanes: readonly RevocationLaneStatus[];
 }
 
@@ -149,25 +214,41 @@ export interface RevocationPuller {
    */
   readonly check: RevocationCheck;
   /**
-   * The same check with a stricter limit, for example 30 seconds for writes
-   * and sensitive actions.
+   * The same check with a stricter limit, for example 90 seconds for writes
+   * and sensitive actions (what Bridge's own Access Layer uses).
    */
   checkWithin(maxLagMs: number): RevocationCheck;
   /** Fetch new entries now. Never rejects; `status()` says how it went. */
   sync(): Promise<void>;
-  /** Start fetching every `intervalMs`. Without it, checks still fetch when the copy is behind. */
+  /**
+   * Start fetching every `intervalMs` while checked, every `idleIntervalMs`
+   * while not. Without it, checks still fetch when the copy is behind.
+   */
   start(): RevocationPuller;
   /** Stop fetching on a timer. */
   stop(): void;
   status(): RevocationListStatus;
 }
 
-const DEFAULT_INTERVAL_MS = 2000;
+// Every 2 seconds on 4 lanes was 120 requests a minute per server copy, idle or not, all counted against Bridge's
+// 600-a-minute limit per address. Now 48 a minute while checked and 4 a minute while idle; a check still never answers
+// from a copy more than `freshForMs` (10 s) old.
+const DEFAULT_INTERVAL_MS = 5000;
+const DEFAULT_IDLE_AFTER_MS = 60_000;
+const DEFAULT_IDLE_INTERVAL_MS = 60_000;
 const DEFAULT_MAX_LAG_MS = 5 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_CLOCK_TOLERANCE_MS = 5000;
 const DEFAULT_PAGE_SIZE = 500;
 const MAX_PAGES_PER_SYNC = 1000;
+// With notices: a safety fetch once a minute, and a check trusts a copy 15 s longer than that.
+const DEFAULT_SAFETY_INTERVAL_MS = 60_000;
+const SAFETY_MARGIN_MS = 15_000;
+// At most one fetch started by notices this often (a second); notices in between are folded into the next, so a burst of
+// revocations costs a server one fetch of the lane a second, never more.
+const NOTICE_MIN_GAP_MS = 1_000;
+// "Many changed" (Live merged a burst): fetch now, and again once the burst's second has passed.
+const MANY_CHANGED_AGAIN_MS = 1_500;
 
 interface LaneState {
   readonly lane: string;
@@ -182,6 +263,10 @@ interface LaneState {
   loaded: boolean;
   problem: string | null;
   error: string | null;
+  /** The highest number a notice said the lane reached and the copy has not: a reason to fetch, never proof. */
+  noticed: number;
+  /** How many lane fetches had been sent when that notice arrived: a fetch numbered above it was sent after it. */
+  noticedAfter: number;
 }
 
 interface LaneKey {
@@ -268,6 +353,8 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
   const appId = options.appId;
   const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
   const freshForMs = options.freshForMs ?? 2 * intervalMs;
+  const idleAfterMs = options.idleAfterMs ?? DEFAULT_IDLE_AFTER_MS;
+  const idleIntervalMs = Math.max(intervalMs, options.idleIntervalMs ?? DEFAULT_IDLE_INTERVAL_MS);
   const maxLagMs = options.maxLagMs ?? DEFAULT_MAX_LAG_MS;
   const clockToleranceMs = options.clockToleranceMs ?? DEFAULT_CLOCK_TOLERANCE_MS;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -275,6 +362,9 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
   const clock = options.now ?? (() => Date.now());
   const log = options.log ?? (() => {});
   const fetchImpl: typeof fetch = options.fetch ?? ((input, init) => fetch(input, init));
+  const safetyIntervalMs = Math.max(intervalMs, options.safetyIntervalMs ?? DEFAULT_SAFETY_INTERVAL_MS);
+  // While notices arrive: how long a check trusts the copy before it fetches first.
+  const liveFreshForMs = Math.max(freshForMs, safetyIntervalMs + SAFETY_MARGIN_MS);
   // The list must never come from a cache: a stale page is a stale copy.
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -297,6 +387,8 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
     loaded: false,
     problem: null,
     error: null,
+    noticed: 0,
+    noticedAfter: 0,
   }));
   const index = new RevocationIndex();
 
@@ -386,7 +478,7 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
     log('Revocation lane cannot be trusted', { lane: state.lane, problem });
   }
 
-  async function syncLane(state: LaneState): Promise<void> {
+  async function syncLane(state: LaneState, fetchId: number): Promise<void> {
     const startedAt = clock();
     for (let page = 0; page < MAX_PAGES_PER_SYNC; page++) {
       const url = new URL(state.url);
@@ -461,6 +553,9 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
         state.syncedAt = startedAt;
         state.loaded = true;
         state.problem = null;
+        // The signed checkpoint says how far the lane goes. A notice it covers is done; one that arrived before this fetch
+        // was sent and claimed more was wrong, and is dropped. One that arrived later waits for its own fetch.
+        if (state.noticed <= state.head || state.noticedAfter < fetchId) state.noticed = 0;
         return;
       }
       if (b.entries.length === 0) return fail(state, 'the list says it has entries it did not send');
@@ -474,10 +569,33 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
   let lastAttemptAt = -Infinity;
   let lastFailureAt = -Infinity;
 
+  /** Each lane's fetch under way and when it was sent: never two at once on one lane, so its entries are taken once, in order. */
+  const laneFetches = new Map<LaneState, { readonly promise: Promise<void>; readonly id: number }>();
+  // Every lane fetch is numbered as it is sent: "sent after" is decided by number, never by a clock that can tie.
+  let fetchesSent = 0;
+
+  /** A fetch of one lane numbered above `after`: join one, or send one once an older one ends. */
+  function syncLaneAfter(state: LaneState, after: number): Promise<void> {
+    const start = (): Promise<void> => {
+      const under = laneFetches.get(state);
+      if (under !== undefined) return under.id > after ? under.promise : under.promise.then(start);
+      const id = ++fetchesSent;
+      const promise: Promise<void> = syncLane(state, id)
+        .catch(() => undefined)
+        .finally(() => {
+          if (laneFetches.get(state)?.promise === promise) laneFetches.delete(state);
+        });
+      laneFetches.set(state, { promise, id });
+      return promise;
+    };
+    return start();
+  }
+
   function sync(): Promise<void> {
     if (!inFlight) {
       inFlightStartedAt = clock();
-      inFlight = Promise.all(lanes.map((state) => syncLane(state).catch(() => undefined)))
+      const after = fetchesSent;
+      inFlight = Promise.all(lanes.map((state) => syncLaneAfter(state, after)))
         .then(() => undefined)
         .finally(() => {
           inFlight = null;
@@ -538,10 +656,17 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
     if (typeof limitMs !== 'number' || !(limitMs > 0)) {
       throw new TypeError('checkWithin: the limit must be a positive number of milliseconds.');
     }
-    const refreshAfterMs = Math.min(freshForMs, limitMs);
     return async (actor: Actor): Promise<RevocationVerdict> => {
-      const now = clock();
+      checked(clock());
+      // While notices arrive the copy is trusted for a safety interval; a stricter limit (writes, sensitive actions)
+      // trusts it a third of that limit at most, so it keeps a fresher copy than reads even when a notice is lost.
+      const refreshAfterMs = live ? Math.min(liveFreshForMs, limitMs < maxLagMs ? Math.max(freshForMs, limitMs / 3) : limitMs) : Math.min(freshForMs, limitMs);
       const broken = () => lanes.find((state) => state.problem !== null);
+      // A notice said a lane has entries this copy lacks, and their fetch is under way: decide after it, not before.
+      const noticed = noticeFetch;
+      if (noticed !== null && lanes.some((state) => state.noticed > state.seq)) await noticed;
+      // The time after any wait: how far behind the copy is counts from now, never from before the wait.
+      const now = clock();
       if (broken() || lagAt(now) > limitMs) {
         // About to refuse: catch up first, but never ask the list more than once per interval.
         if (inFlight || now - lastAttemptAt >= Math.min(intervalMs, limitMs)) await syncSentSince(now - refreshAfterMs);
@@ -566,8 +691,9 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
             : 'The revocation list has not loaded yet.',
         );
       }
-      // Top up in the background, at most once per interval.
-      if (after - syncedAt() > intervalMs && !inFlight && after - lastAttemptAt >= intervalMs) void sync();
+      // Top up in the background, at most once per interval (per safety interval while notices arrive).
+      const topUpMs = live ? safetyIntervalMs : intervalMs;
+      if (after - syncedAt() > topUpMs && !inFlight && after - lastAttemptAt >= intervalMs) void sync();
 
       const issuedBefore = horizon();
       if (issuedBefore > -Infinity && actor.credential.checkedBy === 'signature') {
@@ -586,9 +712,108 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
   // ---- the timer ----------------------------------------------------------
 
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let timerIdle = false;
   let running = false;
   // Each start() begins a new run; a fetch from an earlier run never schedules another.
   let run = 0;
+  let tick: (() => void) | null = null;
+  // When a check last ran. Starting counts as one, so a server that just started keeps up for a while.
+  let lastCheckAt = -Infinity;
+
+  function schedule(delayMs: number, idle: boolean): void {
+    if (tick === null) return;
+    timer = setTimeout(tick, delayMs);
+    timerIdle = idle;
+    // On Node, a puller must not keep the process alive by itself.
+    (timer as { unref?: () => void }).unref?.();
+  }
+
+  /** A check ran: an idle puller waiting for its next minute goes back to fetching every interval. */
+  function checked(now: number): void {
+    lastCheckAt = now;
+    if (running && timer !== null && timerIdle && !live) {
+      clearTimeout(timer);
+      timer = null;
+      schedule(intervalMs, false);
+    }
+  }
+
+  // ---- notices -----------------------------------------------------------
+
+  // Whether notices arrive right now. Only ever slows the timer down to the safety interval; never makes a check pass.
+  let live = false;
+  let unlisten: (() => void) | null = null;
+  let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastNoticeSyncAt = -Infinity;
+  // A notice said every lane may have changed ("many changed", or a gap in the notices).
+  let noticedAll = false;
+  // The fetch the last notices started: a check waits for it while a notice says the copy lacks entries.
+  let noticeFetch: Promise<void> | null = null;
+  // Ends the notice fetch that is scheduled and not yet sent: when it is sent, or when the puller stops.
+  let releaseNotice: (() => void) | null = null;
+
+  /** Fetch because of notices: now, or once the last such fetch is `NOTICE_MIN_GAP_MS` old; notices in between join it. */
+  function syncForNotice(current: number): void {
+    if (!running || current !== run || releaseNotice !== null) return;
+    const wait = lastNoticeSyncAt + NOTICE_MIN_GAP_MS - clock();
+    // A check that arrives meanwhile waits for this fetch, scheduled or under way, while a notice says the copy lacks entries.
+    const fetching: Promise<void> = new Promise<void>((resolve) => {
+      releaseNotice = resolve;
+      const go = () => {
+        noticeTimer = null;
+        releaseNotice = null;
+        if (!running || current !== run) return resolve();
+        lastNoticeSyncAt = clock();
+        const after = fetchesSent;
+        // Only the lanes a notice named, each with a fetch sent after the notice: one already under way was sent before it.
+        const named = noticedAll ? lanes : lanes.filter((state) => state.noticed > state.seq);
+        noticedAll = false;
+        if (named.length === 0) return resolve();
+        // Every lane: a whole fetch sent after this one, never one already under way.
+        const whole = () => (inFlight ? inFlight.then(() => sync()) : sync());
+        const sent = named.length === lanes.length ? whole() : Promise.all(named.map((state) => syncLaneAfter(state, after)));
+        sent.then(() => resolve(), () => resolve());
+      };
+      if (wait <= 0) return go();
+      noticeTimer = setTimeout(go, wait);
+      (noticeTimer as { unref?: () => void }).unref?.();
+    }).finally(() => {
+      if (noticeFetch === fetching) noticeFetch = null;
+    });
+    noticeFetch = fetching;
+  }
+
+  function heard(current: number, notice: RevocationNotice): void {
+    if (!running || current !== run || notice === null || typeof notice !== 'object') return;
+    if ('all' in notice) {
+      if (notice.all !== true) return;
+      noticedAll = true;
+      syncForNotice(current);
+      // A burst Live merged: its later entries may be written after this fetch, so fetch again once it has passed.
+      const again = setTimeout(() => {
+        noticedAll = true;
+        syncForNotice(current);
+      }, MANY_CHANGED_AGAIN_MS);
+      (again as { unref?: () => void }).unref?.();
+      return;
+    }
+    const state = lanes.find((each) => each.lane === notice.lane);
+    // A lane this puller does not follow, a number that is not one, or one the copy already has (a replay): nothing to do.
+    if (state === undefined || !Number.isSafeInteger(notice.seq) || notice.seq <= state.seq) return;
+    state.noticed = Math.max(state.noticed, notice.seq);
+    state.noticedAfter = fetchesSent;
+    syncForNotice(current);
+  }
+
+  function connectedNow(current: number, connected: boolean): void {
+    if (!running || current !== run || connected === live) return;
+    live = connected === true;
+    log(live ? 'Revocation notices arrive; fetching once a minute and on each notice' : 'Revocation notices stopped; polling', {});
+    // Anything written while the connection was being made or was down is fetched now, then the timer follows the new mode.
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    if (tick !== null) tick();
+  }
 
   const puller: RevocationPuller = {
     check: checkWithin(maxLagMs),
@@ -598,21 +823,44 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
       if (running) return puller;
       running = true;
       const current = ++run;
-      const tick = () => {
+      lastCheckAt = Math.max(lastCheckAt, clock());
+      const thisTick = () => {
+        timer = null;
         void sync().finally(() => {
-          if (!running || current !== run) return;
-          timer = setTimeout(tick, intervalMs);
-          // On Node, a puller must not keep the process alive by itself.
-          (timer as { unref?: () => void }).unref?.();
+          if (!running || current !== run || timer !== null) return;
+          if (live) return schedule(safetyIntervalMs, true);
+          const idle = clock() - lastCheckAt >= idleAfterMs;
+          schedule(idle ? idleIntervalMs : intervalMs, idle);
         });
       };
-      tick();
+      tick = thisTick;
+      thisTick();
+      if (options.notices !== undefined) {
+        try {
+          unlisten = options.notices.listen({ notice: (notice) => heard(current, notice), connected: (connected) => connectedNow(current, connected) });
+        } catch (error) {
+          log('Revocation notices could not be listened to; polling', { error: error instanceof Error ? error.message : String(error) });
+        }
+      }
       return puller;
     },
     stop() {
       running = false;
+      live = false;
       if (timer !== null) clearTimeout(timer);
       timer = null;
+      if (noticeTimer !== null) clearTimeout(noticeTimer);
+      noticeTimer = null;
+      const release = releaseNotice;
+      releaseNotice = null;
+      release?.();
+      const stopListening = unlisten;
+      unlisten = null;
+      try {
+        stopListening?.();
+      } catch {
+        // Stopping is best effort; nothing more arrives for this run either way.
+      }
     },
     status() {
       const now = clock();
@@ -621,6 +869,7 @@ export function createRevocationPuller(options: RevocationPullerOptions): Revoca
         ready: ready(),
         lagMs: lagAt(now),
         refusesIssuedBefore: issuedBefore > -Infinity ? issuedBefore : null,
+        updates: live ? 'live' : 'polling',
         lanes: lanes.map((state) => ({
           lane: state.lane,
           seq: state.seq,

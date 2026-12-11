@@ -1,5 +1,212 @@
 # Changelog
 
+## [Unreleased]
+
+## [1.0.0-alpha.37] - 2026-12-11
+
+### Added
+
+- **A sign-in session on the server, for apps whose server builds pages (`/server`, TBP-1320).** `createBridgeServer({ appKey, session })` (`ServerSessionOptions`: `secret`, `base`, `origin`) turns it on; it needs the app key. The server signs the person in itself (it starts the sign-in request and trades the code with the PKCE verifier and its app key), keeps the refresh token sealed in a cookie the page cannot read, and gives the page only 5-minute access tokens. `server.session.handle(request, { address })` answers the routes under `/auth/session` (`start`, `callback`, `token`, `workspace`, `sign-out`) as one Fetch handler; `server.session.resolve(request)` (type `ResolvedSession`: `actor`, `authorization`, `setCookie`, a string array of `Set-Cookie` lines) renews the access token when needed, checks it like any bearer, and applies the cross-site rule for writes. Two cookies, `__Host-bridge-rt-<h>` and `__Host-bridge-at-<h>` (`<h>`: 8 hex of SHA-256 of the app id; plain names without Secure on `http://localhost`), HttpOnly, SameSite=Lax, host-only, with no copy of who the person is. Sealing is AES-256-GCM through Web Crypto with a new HKDF key for every value, bound to the cookie's name and the issuer, with the app's own `session.secret` list (required: at least one, each at least 32 characters; the first seals, all open), separate from the app key, so a new app key signs nobody out. Without the secret or the app key, `createBridgeServer` refuses to start with a `[bridge]` message. Renewals are one at a time per session within a process, and the refresh cookie never outlives the 30-day ceiling on a session's absolute end (a longer one is held to 30 days, with one warning). Hardening: `403 cross-site` for a session route or a cookie-only write from another site, `start` limited to 10 a minute per address (`429 too-many`), a sealed flow cookie (at most three sign-ins at once), a callback with no referrer and an immediate redirect, `returnTo` checked at start and at the callback, and a sign-out that answers `{ ended, redirectTo }` and keeps trying to end the session at Bridge when it could not. A request with its own `Authorization` or `x-api-key` is left alone, so every backend credentials row answers as before. `require` and `flags.forRequest` are unchanged. Needs Bridge's app-key sign-in (the app key on sign-in requests, the code trade, renewal and revoke), the previous refresh token accepted while its replacement is unused, and an absolute end for app-key sessions; tested against a local stand-in of Bridge until those are on stage. Additive: without `session` nothing changes. The server's `Actor` now carries the person's `email`, read from the verified token (null for a key or a job). It is optional in the type, so an `Actor` built by hand (a test fake) needs none; read a missing one as null. Names approved by the owner on 11 Dec 2026 and by the lead dev and in the naming table's "To add". On the page, `createBridge({ serverSession })` (`true`, or the routes' path, which must equal the server's `session.base`) takes the 5-minute access tokens from the server's same-origin `token` route, switches workspace and signs out through the server, keeps nothing in storage (and removes a session the browser kept itself before), and never trades a code.
+
+## [1.0.0-alpha.36] - 2026-12-11
+
+### Fixed
+
+- **A key keeps working after its workspace or the app changes plan (TBP-1321).** A `billing` entry on the revocation list (a workspace's or the whole app's new billing version) refused every key of that workspace for good: the key checked by Bridge's introspection carries no issue time, and a credential without one counted as older than every cutoff. Bridge itself accepts the key, since its Access Layer swaps a key for a new token when a billing cutoff refuses the old one. Now a key the issuer checks is not cut by `billing` entries; it carries no plan to renew. Everything else is as before: a person's token, and any token issued for a key, is still refused by the same entry until it is renewed; a key is still refused by a `key` entry, a personal key by a `person` entry for its maker, and every key of a workspace by a `workspace` entry (for example suspended or waiting to be deleted). The refusal and its message are unchanged.
+
+## [1.0.0-alpha.35] - 2026-12-11
+
+### Added
+
+- **`packages` on `createBridgeManagement` (TBP-1288).** The management client now names the Bridge packages it runs in `Bridge-Client`, as the browser client and the server already do: the packages given, outermost first, then auth-core (`bridge-nestjs/1.0.0-alpha.12 auth-core/1.0.0-alpha.35`), on every call to the issuer's origin. Every call carries the app key; one to an address the metadata lists on another origin still gets the key, as before, but never the header. Without `packages` it says `auth-core/<version>` alone. Information only: Bridge never decides on it. Same name and shape as on `createBridge` and `createBridgeServer`; in the naming table's "To add" (TBP-840).
+- **`bridgeClientFetch({ issuer, packages, fetch })` (`/server`, TBP-1288).** For a package with its own client for Bridge's API (bridge-nestjs's management client, and a port's): a fetch that adds `Bridge-Client` by the same rule as the rest of auth-core, only to the issuer's origin, only beside `Authorization` or `x-api-key`, never over a `Bridge-Client` already named. In the naming table's "To add".
+
+## [1.0.0-alpha.34] - 2026-12-10
+
+### Changed
+
+- **The revocation list is read with the app key (TBP-1257).** Bridge now serves an app's revocation list to that app's own key only, so the server reads every lane with `x-api-key`, and only on the issuer's own origin (a lane listed anywhere else is refused as misconfigured, and the key is never sent there). Breaking, allowed while alpha: `createBridgeServer` without `appKey` no longer polls the list without a key; it checks no token at all, and every `check`, `verify` and `require` is refused as `misconfigured` (logged once at start). Flags for visitors, the passkey files and the start itself work as before. `bridgeMcpGuard` now takes `appKey` and will not start without it. The polling fallback stays for edge and serverless runtimes, Node before 22 and while Live cannot be reached, always with the key.
+
+### Added
+
+- **`Bridge-Client` on every request that carries a credential (TBP-1257).** The browser client (with the person's token) and the server (with the app key) name the Bridge packages and versions they run, outermost first, then auth-core: `bridge-svelte/1.0.0-alpha.39 auth-core/1.0.0-alpha.34`, from `packages` as before. Only to the issuer's origin, and only beside `Authorization` or `x-api-key`, so a browser request that is simple today stays simple and one with a token is preflighted once, as it already was; `bridge.fetch` to the app's own API never carries it. Information only: Bridge never decides on it.
+
+### Removed
+
+- **The packages report (`packages_seen`, TBP-1257).** The client no longer posts `POST /v2/app-registry/packages-seen` at start or sign-in, and the server no longer posts it with the app key: Bridge reads the packages from `Bridge-Client` instead, and has removed that route. The `packages` option stays, and now fills the header. The fake issuer no longer answers the route.
+
+## [1.0.0-alpha.33] - 2026-12-09
+
+### Changed
+
+- **A refusal's `reason` from problem details (TBP-1274).** Bridge now names the cause of a refusal in the problem's `reason` (snake_case: `trial_used`, `no_payment_provider`, `no_provider_subscription`…) and says plain words in `detail`, instead of a code in front of the words ("trial-used: …"). `BridgeError.reason` now carries that `reason` for any problem-details refusal that sends one (it was null there); the message stays the `detail`. `checkoutSetupProblem` reads `no_return_url` / `return_url_not_registered` from `reason` first and still from the old prefix, so older servers keep working. Additive: nothing that was set before changes.
+
+## [1.0.0-alpha.32] - 2026-12-09
+
+### Added
+
+- **`team.members.actions(memberId)` (TBP-1253).** What the signed-in person may do to one member, as Bridge judges it: give them another role (`role`), suspend or resume them (`suspend`), remove them (`remove`), each `{ allowed, reason, reasonWithKeys }`. Bridge's rule (owner, 9 Dec 2026): whoever may give someone their role may also act on them; only an Owner acts on an Owner; nobody on themselves. A team screen greys what is not allowed and never works it out. Types `MemberAction`, `MemberActions`; the fake issuer answers it. Reads `actions` from `GET /v2/accounts/assignable-roles?memberId=`; an older Bridge that answers none reads as every action allowed, as before. A refused action keeps its 403 (`no-action-on-higher`); its problem body now also says `heading`, `reason`, `reasonWithKeys` and `missing`. New public names in the naming table's "To add" (TBP-840).
+
+## [1.0.0-alpha.31] - 2026-12-09
+
+### Added
+
+- **The revocation list by Bridge's notices, the recommended way (TBP-1255).** `createBridgeServer({ revocationUpdates })`: `'live'` (the default) holds one connection to Bridge's Live on the app's server channel, joined with a short ticket asked with the app key, and fetches the list when Bridge says it changed, plus a safety fetch once a minute; a revocation reaches a check within about a second, and a busy server asks the list about once a minute instead of 48 times. `'polling'` is today's behaviour, and the fallback by itself without the app key, on edge and serverless runtimes, on Node before 22 and while Live cannot be reached. Notices are hints only: the signed list stays the only proof and every fail-closed rule is unchanged. On the puller: `createRevocationPuller({ notices, safetyIntervalMs })`, types `RevocationNotices` and `RevocationNotice`, and `RevocationListStatus.updates`. Needs a Bridge that answers `POST /v2/live/server-ticket`; with an older one the server polls as before. New public names in the naming table's "To add" (TBP-840).
+
+## [1.0.0-alpha.30] - 2026-12-09
+
+### Added
+
+- **`server.passkeyFiles()` (TBP-1247).** The two files the app's passkey domain serves so its own iPhone and Android apps may use its passkeys: Apple's `apple-app-site-association` (`webcredentials`) and Android's `assetlinks.json` (`get_login_creds`), with their exact contents, built by Bridge from the native apps registered in the dashboard (`rpId`, `appleAppSiteAssociation`, `assetLinks`; a file is null while no app of its platform is registered). Read from Bridge's public, app-scoped route, without the app key; an answer of another shape is no file. Types `PasskeyFiles`, `AppleAppSiteAssociation`, `AssetLink`. Needs a Bridge that answers `GET /v2/identity-access/apps/{appId}/sign-in-options/passkey-files`. New public names in the naming table's "To add" (TBP-840).
+
+## [1.0.0-alpha.29] - 2026-12-09
+
+### Fixed
+
+- **`Plan.features` says what Bridge sends (TBP-1258).** Billing's plans answer gives each feature as `{ key, name }`; the type said only a list of keys or a map. The type now names `{ key, name }` first and keeps the two older shapes. Type only; nothing at run time changed. Code that treated an array of features as keys only now has to allow an object, which is what it always received.
+
+## [1.0.0-alpha.28] - 2026-12-09
+
+### Added
+
+- **`team.roles.forAssigning({ memberId? })` (TBP-1252).** Every role of the app, each said assignable or not by the signed-in person, with Bridge's reason when not (`reason` in plain words, "Admins can't grant: Manage billing" or "Only an Owner can make someone Owner"; `reasonWithKeys` naming rights by key; `missing`). With `memberId`, for that member: nobody changes their own role. A team screen greys what the person may not assign and never works it out. Type `AssignableRole`; the fake issuer answers it. Needs a Bridge that answers `GET /v2/accounts/assignable-roles`. A refused assignment keeps its 403; its problem body now also says `heading` ("Can't assign Billing"), `reason`, `reasonWithKeys` and `missing` (read from `BridgeError.problem`). New public names in the naming table's "To add" (TBP-840).
+
+## [1.0.0-alpha.27] - 2026-12-08
+
+### Added
+
+- **`SignInOptions.phoneSignIn`** (TBP-1216): how the app's sign-in page shows "Sign in with your phone" (`deviceSignIn` with a QR code): `option`, `only` or `link`; absent while the app has it off or from an older Bridge. Additive, type only. New public name in the naming table (TBP-840, To add).
+- **`server.require(request, { accept, featureFlag, public })`, the one server sign-in check.** It decides a route as bridge-nestjs 1.0 does, the reference for every Bridge backend: which credential counts (`jwt`, `api_token`, `any`), a key refused on a route no flag gates unless it is `public` (`403 KEY_ROUTE_NOT_OPEN`), the flag gate with the feature-refusal body (`403 FEATURE_OFF`, `402 FEATURE_NOT_IN_PLAN`), the workspace's refusals for a person's write (`402 BILLING_GATE_ENGAGED`, `403`) and `503` while Bridge cannot be checked. A refusal is thrown as `BridgeRefusal`, a `BridgeError` with the `body` and `headers` to answer and `response()`. `verify` and `check` stay as they are. Type `RequireOptions`.
+- **What the next invoice comes to so far (TBP-1221).** `billing.nextInvoice()` answers this period's invoice as Billing would make it now: the plan, each add-on and the usage above what is included at the prices Billing charges (a deal's prices and discounts applied), `subtotal`, `tax` (a rate when Billing knows one; otherwise the total is before tax), `total` and `billedOn`, the date the invoice is made; `unpriced` lists extras nothing prices (`not_billed` for a hard limit, `no_price` for a metered one without a price). Null when nothing is billed. Needs `billing:read` and a Bridge whose Billing answers `GET /v2/billing/payer/next-invoice`. Types `NextInvoice`, `NextInvoiceLine`, `UnpricedExtra`; the fake issuer's `setNextInvoice(estimate)`. New public names: in the naming table's "To add" (TBP-840).
+
+## [1.0.0-alpha.26] - 2026-12-08
+
+### Added
+
+- **A metric's name (TBP-1208).** `QuotaSnapshot.label` is the name the developer gave the metric in Bridge (`bridge metric set <key> --name`) when Bridge sends one with the quota read, else the key as before; `billing.usage()` metrics carry `name` the same way. Needs a Bridge whose Billing sends the name; an older one keeps the key.
+
+## [1.0.0-alpha.25] - 2026-12-07
+
+### Added
+
+- **Sign-in on a TV, a kiosk or a console (TBP-875): `deviceSignIn`.** On the device, `deviceSignIn.start({ name })` asks Bridge for a short code with the device's name ("Living room TV", 1 to 60 characters) and gives `code`, `url`, `urlWithCode` (for a QR code the app draws), `expiresAt`, `wait()` and `cancel()`. `wait()` polls as RFC 8628 says (its interval, five seconds more after `slow_down`) and resolves once the person approved and the device is signed in, the session kept as for any sign-in; it rejects with `cancelled` (denied) or `flow-expired` (expired or used). `page` points both addresses at the app's own code page instead of Bridge's hosted page. On the app's own approval page, `deviceSignIn.open(code)` gives the device's `name`, `approve()` and `deny()`, answered with the signed-in person's own token. Needs the app's short-code switch (Authentication › Tools); without it, `not-offered`. New public names: to add to the naming table (TBP-840): `deviceSignIn`, `DeviceSignInOptions`, `DeviceSignInStarted`, `DeviceSignInAsk`, `DEVICE_NAME_MAX`, `MySession`.
+- **`sessions.list()` is typed as `MySession[]`**, with the `kind` (`device` for a device that named itself), `client`, `workspace` and `delete` a newer Bridge sends. Additive: the fields it typed before are unchanged.
+- **Add-ons next to the plan (TBP-819).** `billing.addons()` (the add-ons on offer), `billing.addAddon(key, { currency?, interval?, returnUrl? })` and `billing.removeAddon(key)` (a paid one ends at the end of the period). The facts answer `addons`, the add-ons the workspace holds. New types `Addon`, `WorkspaceAddon`. The fake issuer (`testing`) answers them (`setAddons`, `addonChanges`).
+- **The workspace's invoices and billing details (TBP-1015, TBP-1016), and a card page (TBP-838).** `billing.invoices()`, `billing.invoice(id)`, `billing.details()`, `billing.updateDetails(change)` (the buyer on invoices: company name, address, VAT number, invoice email; from the next invoice) and `billing.cardSetup(returnUrl?)` (the payment provider's own page where a workspace paying by invoice adds a card). New types `Invoice`, `InvoiceLine`, `InvoiceStatus`, `InvoiceBuyer`, `BillingDetails`, `BillingDetailsChange`, `PaysBy`. The fake issuer (`testing`) answers them (`setInvoices`, `setBillingDetails`, `cardSetups`).
+
+### Fixed
+
+- **Flags after a plan change right after sign-in (TBP-1201).** Bridge takes back the tokens issued until a moment after a plan or role change, so the token the SDK renewed at once could be refused too, and the flags gave up: `billingManage` and the other flags stayed off until a reload. A flag read refused as signed out now renews the session the way the billing and account reads do (at once, then after 1, 2 and 4 seconds) and reads the flags again on the new token. Token issuing and checking are unchanged.
+
+## [1.0.0-alpha.24] - 2026-12-07
+
+### Added
+
+- **One workspace's flags and limits, with no request in hand (TBP-339).** For a scheduled job or an admin task: `flags.forWorkspace(workspaceId, hints?)` and `usage.quota(metric, { workspace })` read with the app key and `Bridge-Workspace`. The results are the app key's, so rules on a person never match. Bridge's refusal (a workspace of another app) is thrown; while Bridge cannot answer, `forWorkspace` gives every flag its fallback and `quota` throws. Each answer is kept per workspace for `workspaceReadsTtlMs` (30 seconds by default; 0 asks every time). `usage.quota(actor, metric, options?)` is unchanged.
+- **A time limit on every call to Bridge (TBP-1041).** The SDK gives up on its own calls to Bridge after 10 seconds, the management client's figure, instead of waiting as long as the runtime does. A timeout is a `network` error, "Bridge did not answer within N ms.", never a sign-out: a person's write on the app's server answers 503 in time, and a renewal that never answers lets go of the cross-tab lock. `createBridge` and `createBridgeServer` take `timeoutMs` to choose another limit. The token checks keep their own 5 second limits; the app's own API called through `bridge.fetch` gets no limit.
+- **`team.workspace.restore()`.** An Owner restores the workspace while it waits to be deleted (its session's standing `deletion_scheduled`), then the session and the flags are renewed at once, so writes work again without signing out. Refused with `conflict` (409) when it does not wait. Calls `POST /v2/accounts/workspace/restore`; the test issuer serves it and `GET /v2/accounts/workspace`, with `scheduleDeletion(workspaceId)` to set it up (TBP-1165). New public name: to add to the naming table (TBP-840).
+- **`Workspace.deleteAt`.** When a workspace waiting to be deleted goes for good; null otherwise (TBP-1165).
+
+### Fixed
+
+- **A page that opens signed in reads the payment lock once (TBP-1040).** The restore's sign-in read it, and the start read it again and dropped the first answer. The start now reads it only when nobody has since the person or workspace last changed, or when that read failed.
+
+## [1.0.0-alpha.23] - 2026-12-07
+
+### Fixed
+
+- **The MCP and CLI guide ships with the package.** `learning/` (the guide for an MCP endpoint and a CLI), `examples/` (the plain Node example) and `mcp/` (the agent guides) are now in the package, and the README has a section on the guard in MCP mode and the CLI helper that links to the guide on Bridge's public guides (the `guides` branch of bridge-cli, read live by `bridge guide` and Bridge's MCP server). The guide installs from the `alpha` tag.
+
+## [1.0.0-alpha.22] - 2026-12-03
+
+### Added
+
+- **`workspaces.leave(workspaceId)`.** Removes the signed-in person's own user from the workspace they are signed in to, and only that one; their account and other workspaces stay. Then signs out here and in every tab, since their access there ended at Bridge. Needs a recent sign-in (`recheck.guard`); the workspace's only Owner is refused (`conflict`, 409). Calls `DELETE /v2/accounts/me/memberships/{workspaceId}`; the test issuer serves it (TBP-1148). New public name: to add to the naming table (TBP-840).
+
+## [1.0.0-alpha.21] - 2026-12-03
+
+### Fixed
+
+- **A remembered device skips the second step at every sign-in.** A passkey sign-in and a social or company sign-in's finish now send the device this browser was remembered as, as password and email-code sign-ins already did, so "Remember this device" is honoured there too (TBP-1144).
+
+## [1.0.0-alpha.20] - 2026-12-03
+
+### Added
+
+- **Who reads the workspace's activity, as a flag, and its filters.** `STANDARD_FLAGS.auditRead` (`bridge-audit-read`, on for those who hold `audit:read`: by default Owner and Admin) is the standard flag a plugin's Activity view shows on. `activity.list` takes `person` (what a person did and what was done to them), `from` and `to` (ISO 8601). The test issuer serves both (TBP-1098).
+- **A server says which Bridge packages it runs.** `createBridgeServer` takes `packages`, as `createBridge` does, and with the app key tells Bridge once at start which packages and versions run there, so a backend (bridge-nestjs) shows in the app's command center without anyone signing in. A failure is logged once and never stops the start (TBP-1048).
+- **`PasswordRules.strengthMeter`.** False when the app hides the password strength meter under its new-password fields; absent from an older Bridge, which means shown.
+- **`password.leaked(password)`.** Whether a new password has appeared in a public data leak, for a page to say so as it is typed: only the first five characters of its SHA-1 leave the browser, Bridge answers the leaked suffixes under them and the match is made in the browser. `true`, `false` (also on an app set to Off) or `null` when it cannot be told; it never throws. `PasswordRules.leakedPasswords` says what the app does: `off`, `warn` or `refuse` (Block).
+
+### Changed
+
+- **auth-core is said only when an app uses it on its own.** A client that names a package built on auth-core (bridge-svelte, bridge-nestjs) says only that package, one request fewer per start; auth-core alone still says itself (TBP-1047).
+- **Leaked passwords: Off, Warn or Block.** On Warn (the default) Bridge now takes a password found in a public leak: the page says so under the field and nobody is stopped, so `acceptLeaked` is no longer needed (still accepted). Block refuses one as Refuse did; apps that chose Refuse are on Block, all others on Warn.
+
+## [1.0.0-alpha.19] - 2026-11-30
+
+### Fixed
+
+- **Flags are read once when a page opens signed in.** Restoring the stored session no longer reads the flags before the start reads them again: one request per page load instead of two.
+
+### Changed
+
+- **A server checking tokens asks Bridge far less often.** The revocation list is fetched every 5 seconds while tokens are being checked (was every 2 seconds, always), and once a minute while none are (`idleAfterMs`, `idleIntervalMs`). Each fetch asks Bridge once per lane, and every request counts against Bridge's limit per network address, so an idle server copy now makes 4 requests a minute instead of 120, and a busy one 48. A check still never answers from a copy more than 10 seconds old (`freshForMs`, twice the interval): the first check after a quiet spell fetches before it decides. `revocationIntervalMs` still sets the interval.
+
+## [1.0.0-alpha.18] - 2026-11-30
+
+### Added
+
+- **The app's user fields at sign-up, and signing in with a username.** `signUp.fields()` says which built-in fields the app asks (first and last name, username, phone number: off, optional or required) and its own fields; `signUp.start` takes `username`, `phoneNumber` and `customParams`. On an app whose people sign in with a username (`signIn.options().signInWith`), `password.forgot(username, { username: true })` resets by username; the code still goes to the email.
+- **Which Bridge packages an app runs.** `createBridge` tells Bridge its package and version once per start (`packages_seen`), so the app's command center can show them.
+- **The workspace's own sign-in code.** A second step that is the workspace's requirement rather than the person's says `reason: 'workspace_code'`: only `verify` and `resend` apply.
+- **The audit log the person may read.** `activity.list({ limit, search, cursor })` answers `{ events, next, scope }` from Bridge's audit log, newest first: the whole workspace for those whose role reads its log (by default Owner and Admin, which hold `audit:read`), else the person's own activity. `scope` (`workspace`, `own`) says which; Bridge decides it, so show it by `scope`, never by the person's role. The test issuer serves it (`addActivity`).
+
+### Fixed
+
+- **Signing out keeps the hosted landing.** When Bridge names no sign-out page, `logout()` on an app whose users sign in on Bridge's page lands there, as before.
+
+- **A gauge limit holds in a burst.** A hold's `confirm({ level, countedAt })` carries a gauge's level, the confirmed unit included: Bridge sets it in the same step that lets the hold go, so a request right after sees the new level and is refused at the limit, instead of getting the unit while the level waits in the batch. It resolves `{ level }` when Bridge took the level and `{ level: null }` when it took none (a counter, or a Bridge from before): then report the level as before. Take `countedAt` just before counting; Bridge keeps the level counted last. Needs the Bridge server with this change.
+- **A level counted earlier never wins.** `usage.set(actor, metric, level, { countedAt })` stamps the report with when the level was counted (default now), and a waiting level is replaced only by one counted later (of two counted at once, the higher). A delete's count read before another request's create, and sent after it, no longer puts the gauge below what exists.
+
+## [1.0.0-alpha.17] - 2026-11-30
+
+### Added
+
+- **Login security.** New error kinds: `suspended` (the app's owner suspended the person; show it with `signIn.options().supportContact`), `domain-blocked`, `permanent-email-required` (sign-up protection on Block), `bot-check-failed`, `password-leaked` (with `leakedPasswords`: `warn` lets the person go on with `acceptLeaked: true`) and `password-change-required` (`code` `leaked_password`: no session; offer `password.forgot`).
+- `signUp.start` takes `turnstileToken` (the invisible bot check, when `signIn.options().botCheck` asks for it), `formMs`, `website` (a hidden field) and `acceptLeaked`; `signUp.finish(token, password, { acceptLeaked })`, `password.set(token, password, { acceptLeaked })` and `invites.signUp({ acceptLeaked })` take the confirmation too. Social sign-in never sends a bot-check answer.
+- Sign-in steps carry `passwordLeaked` (signed in with a password from a public leak, on Warn: offer to change it) and `alreadyHadAccount` (a repeat sign-up at the app's workspace limit signed the person in), on the workspace choice and the step that finishes.
+- **Changing the email address.** `bridge.emailChange`: `status()` (the address, whether it can be changed, `managedBy` for an address Google or a company's sign-in manages, and a change waiting), `start(email)` (wants a recent sign-in: `reauthenticate`, then `recheck`), `cancel()`, `confirm(token)` for the links in the current and then the new inbox (`#bridge=email-change&token=…`), and `revert(token)` for "This wasn't me" (`#bridge=email-revert&token=…`). New error kind `managed-by-provider`, with `provider` and `managedByProvider(error)`. The routes wait for the issuer to list `me_login`, `email_change`, `email_change_confirm` and `email_change_revert`; until then they are `not-offered`.
+- `Me` and `MeUpdate` carry the person's own `language` (one of `USER_LANGUAGES`) and the app's own fields (`customFields`).
+- `Me.customFields` are the app's fields with the person's values in the session's workspace, each with `editable` (absent without a workspace). A value Bridge refuses in `me.update({ customFields })` is `invalid`; `fieldProblems(error)` gives each refused field's message by its label. The test issuer checks the values by Bridge's rules too.
+- The test issuer: the email change (both inboxes, the notice and "This wasn't me", `emailChangeNotices`, `adminChangeEmail`, `withoutEmailChange`), and `language`, `managedBy` and `customFields` on a person.
+- The test issuer: `leakPasswords`, `suspend`/`resume`, `blockDomain`, `markThrowaway`, `requireBotCheck`, `setSupportContact`, `setWorkspaceLimit`.
+- **Email codes.** On an app set to codes (`emailConfirmationOf(await signIn.options()) === 'code'`), `emailCode.request(email)` emails a six-digit code and answers a step `{ next: 'verify_code', email, expiresIn, resendIn, verify(code), resend() }` (the address partly hidden; the same answer for an address with no account). `signUp.start` answers the same kind of step (`verify(code)`, then `choosePassword(password)` after `password_required`), and `password.forgot` answers one whose right code gives `{ next: 'reset_password', token }` for `password.set`; a code reset never signs in. Link apps are unchanged.
+- **The second step's ways.** `next: 'second_step'` now names its `method` (`totp`, `email`, `sms`) and the other `methods`, with `chooseMethod(method)` ("Use another way"), `useRecoveryCode(code)`, `verify(code, { remember })`, `rememberDays`, `recovery`, `email`, `note: 'texts_unavailable'` and, while an authenticator app is set up on the way, `setup` (`secret` and the `otpauth://` `uri`). `next: 'second_step_setup'` has `methods` and `setUpTotp()`. The done step carries `recoveryCodes` once, `recoveryCodesLeft` and `rememberedForDays`. An older Bridge, which only texts, reads as `method: 'sms'`.
+- **Remembered devices.** With "Remember this device" the SDK keeps Bridge's secret for this device per app (in `signUpStorage`) and sends it as `device` with a password sign-in, a workspace choice, a sign-in link and an email code, so the second step is skipped here for the app's days.
+- **Security settings.** `security.status()`, `change({ first, on })`, `totp.start()` / `totp.confirm(code)`, `sms.start(phone)` / `sms.confirm(code)`, `remove(method)`, `newRecoveryCodes()` and `forgetDevices()` (which forgets this device too). Changes need a recent sign-in: they fail with `reauthenticate`, for `recheck.guard`.
+- **Changing the password.** `password.change({ current?, password })`: `wrong_password`, `password_rules` with `failed: ['history']` for one used recently, `reauthenticate` without the current password and a recent sign-in. The person's other sessions end.
+- **Expired passwords and code refusals.** `isPasswordExpired(error)` (a `password_change_required` with `reason: 'expired'`; the code now stays `password_change_required` and the reason is kept beside it); `codeRefusal(error)` names a wrong code (`error.triesLeft`), an expired one and one asked for too soon (`retryAfterSeconds`, read from the body when the browser hides `Retry-After`).
+- The test issuer: `emailConfirmation`, `mfa` (ways, remembered days, `requiredIn`), `lastCode`, `authenticatorCode`, `recoveryCodes`, `expirePassword`, the Security settings routes and changing the password.
+
+- **Passkeys belong to the app's own domain.** A passkey sign-in on Bridge's own pages is refused with `passkey_on_app_page` (a 409), and `passkeyHandOver(error)` gives the app's sign-in page the browser goes on to. `passkeys.list()` says `usable: false` for a passkey made for another domain (on Bridge's pages, before the change): tell the person, let them sign in another way, and offer a new passkey.
+- **A return to localhost asks for a click.** On an app in production, a sign-in that returns to the person's own machine answers `confirmReturn: true` with its `handoff`, and the page shows a Continue button instead of going back by itself.
+- **Passwords that must change.** `isPasswordChangeRequired(error)` is true when Bridge refused a sign-in with the right password because the app's password rules changed (`password_change_required`): a link to choose a new password was already emailed, and `error.failed` names the rules the password breaks.
+- **Where users sign in.** The sign-in options carry `signIn` (the app's "Users sign in" setting, its main address, sign-in path and return path, where signed-out users go and where they land after signing out); `signInPlaceOf`, `signsInOnHostedPage`, `signedOutTarget` and `hostedPageRedirect` read it, so switching the setting needs no code change.
+- **Password rules for a checklist.** `PasswordRules` (now exported) has `blockCommon` and `blockAppName`; a refused new password (`password_rules`) names its rules in `error.failed`.
+- **Clearer refusals.** `needsUserVerification(error)` for a passkey or key without a PIN, fingerprint or face check (`passkey_needs_verification`); `socialRefusal(error)` for Microsoft's "who can sign in" (`microsoft_account_not_allowed`, reason `personal`, `work` or `directory`) and a provider error with a known cause (`error.reason`, also read from the social return).
+- **Create an account in one click, and linking.** After a social sign-in with no account, `error.reason` names the provider used. A provider whose address Bridge emailed (Facebook, Microsoft outside the app's directory) is linked to the account once the person signs in the way they already do on this device: the done step says `linked`.
+- **Passkeys.** `passkeys.rename(id, name)`; the list carries the provider's name and icon (`authenticator`), `credentialId`, `rpId` and `userHandle`; the browser is told through the Signal API (where it has it) which passkeys are still the person's after the list and a removal, and that one Bridge does not know is gone. The test issuer and `fakeWebAuthn` do the same (`signIn` option, `linkedProviders`, `signals`).
+- **Signing out keeps people in the app, or where you choose: `logout()`.** `bridge.logout()` signs out here, in every tab and at Bridge (a copied token stops working), then goes where the app's settings on Bridge say, read from the sign-in options' `signOut` with nothing configured in the app: the sign-out address the app lists, or Bridge's sign-in page for an app whose users sign in there, else the app's own sign-in page (`signedOutPage`, `/auth/login` by default). `logout({ redirectTo })` goes to another page, only a path on this page's origin or an address on one of the app's browser origins as Bridge lists them (`signOut.origins`, wildcards matched as Bridge matches them): any other address is refused and the default is used. When the options cannot be read within 3 seconds, the sign-out still happens and goes to `signedOutPage`. `appOrigins` is no longer needed and is read for one more release. `logout({ silent: true })` signs out without leaving the page, so the app shows its own signed-out view. `signed-out` is heard in every case. `navigate` lets a framework plugin use its router, and `ownDestination()` is the check the plugins share.
+- **The screen's language goes with every email request.** `createBridge({ language: 'da' })` (or a function that gives it) sends the language tag with sign-up (a social sign-up too), sign-in link, password recovery, passkey setup link and confirm-it-is-you requests; a new User keeps it as their own language, so Bridge writes the email in the language of the screen. A value that is not a language tag is left out.
+- **The terms line.** `signIn.options()` lists `signUpNotice: { terms, privacy }` when the app shows "By continuing you accept [app]'s Terms of Service and Privacy Policy" where an account can be made.
+- **Email links can be looked at without being used.** `links.preview(token)` answers `open` (with the page the link opens), `used` or `expired`, and spends nothing, so a page can show one button and a mail scanner that opens the link first spoils nothing. The testing issuer answers it too.
+
+### Changed
+
+- A refusal for a suspended person (`access_denied`, `user_suspended`) is now the kind `suspended`, not `forbidden`; its `code` is still `user_suspended`. Renewing a suspended person's session ends it (`access-removed`), as before.
+- `createBridgeServer`'s `strictLagMs` (writes and sensitive actions) defaults to 90 seconds, as Bridge's own Access Layer; reads stay at 5 minutes.
+
 ## [1.0.0-alpha.16] - Unreleased
 
 ### Added

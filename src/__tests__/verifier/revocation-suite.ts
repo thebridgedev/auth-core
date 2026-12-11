@@ -70,6 +70,8 @@ export function defineRevocationSuite(runtime: string): void {
     const introspection = fakeIntrospection({
       'k-app': { body: KEYS.app },
       'k-personal': { body: { ...KEYS.personal, iat: nowSeconds() - 3600 } },
+      // A workspace key as Bridge's introspection answers for it: no issue time (TBP-1321).
+      'k-workspace': { body: KEYS.serviceAccount },
     });
 
     beforeEach(async () => {
@@ -204,6 +206,65 @@ export function defineRevocationSuite(runtime: string): void {
         await waitFor(() => revocations.status().lanes.some((l) => l.lane === 'members' && l.seq === 1));
         expect(await verifyToken(revocations)).toBe('revoked');
       });
+
+      it('by default fetches every 5 seconds while checked, and once a minute once nothing has checked for a minute (TBP-1025)', async () => {
+        // The timer is in the test's hands: every setTimeout the puller asks for is recorded, and fired here.
+        const timers: Array<{ fn: () => void; ms: number }> = [];
+        const setSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+          timers.push({ fn, ms: ms ?? 0 });
+          return { unref() {} } as unknown as ReturnType<typeof setTimeout>;
+        }) as unknown as typeof setTimeout);
+        const clearSpy = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(() => undefined);
+        const settle = async () => {
+          for (let i = 0; i < 20; i++) await Promise.resolve();
+        };
+        const fire = async (revocations: RevocationPuller) => {
+          timers.at(-1)!.fn();
+          await revocations.sync();
+          await settle();
+        };
+        const members = () => list.requests.filter((r) => r.lane === 'members').length;
+        try {
+          const revocations = puller().start();
+          await revocations.sync();
+          await settle();
+          expect(timers.at(-1)!.ms).toBe(5000);
+
+          // Checked: the next fetch 5 seconds on.
+          clock += 5000;
+          expect(await verifyToken(revocations)).toBe('accepted');
+          await fire(revocations);
+          expect(timers.at(-1)!.ms).toBe(5000);
+
+          // Nothing checks for a minute: the next fetch is a minute on.
+          clock += 61_000;
+          await fire(revocations);
+          expect(timers.at(-1)!.ms).toBe(60_000);
+
+          // A check on the idle copy: it is more than 10 seconds old, so the check fetches before it decides, and sees what was revoked meanwhile.
+          await list.revoke('sessions', { kind: 'session', id: 'sess-idle' });
+          clock += 30_000;
+          const before = members();
+          expect(await verifyToken(revocations, personClaims({ sid: 'sess-idle' }))).toBe('revoked');
+          expect(members()).toBe(before + 1);
+          // And the puller is back to every 5 seconds.
+          await settle();
+          expect(timers.at(-1)!.ms).toBe(5000);
+          revocations.stop();
+        } finally {
+          setSpy.mockRestore();
+          clearSpy.mockRestore();
+        }
+      });
+
+      it('never answers from a copy more than twice its interval old, idle or not (TBP-1025)', async () => {
+        const revocations = puller({ intervalMs: 5000, idleAfterMs: 1000, idleIntervalMs: 60_000 });
+        expect(await verifyToken(revocations)).toBe('accepted');
+        await list.revoke('sessions', { kind: 'session', id: 'sess-late' });
+        clock += 10_001;
+        // Older than 10 seconds: fetched before deciding.
+        expect(await verifyToken(revocations, personClaims({ sid: 'sess-late' }))).toBe('revoked');
+      });
     });
 
     describe('what an entry takes away', () => {
@@ -307,6 +368,60 @@ export function defineRevocationSuite(runtime: string): void {
         expect(await verifyToken(revocations, personClaims({ tid: 'ws-beta' }))).toBe('revoked');
       });
 
+      it('TBP-1321: a key the issuer checks still works after its workspace or the app changes plan, as at Bridge', async () => {
+        await list.revoke('billing', { kind: 'billing', scope: 'workspace', id: 'ws-alpha', version: 8 });
+        await list.revoke('billing', { kind: 'billing', scope: 'app', version: 3 });
+        const revocations = puller();
+        const v = verifierWith(revocations);
+        // The workspace key carries no issue time, which counted as older than every cutoff.
+        expect(outcome(await v.verify({ type: 'key', value: 'k-workspace' }))).toBe('accepted');
+        expect(outcome(await v.verify({ type: 'key', value: 'k-personal' }))).toBe('accepted');
+        expect(outcome(await v.verify({ type: 'key', value: 'k-app' }))).toBe('accepted');
+      });
+
+      it("TBP-1321: the same plan change still refuses a person's token, and a key's token, until they are renewed", async () => {
+        await list.revoke('billing', { kind: 'billing', scope: 'workspace', id: 'ws-alpha', version: 8 });
+        const revocations = puller();
+        expect(await verifyToken(revocations, personClaims({ tid: 'ws-alpha' }))).toBe('revoked');
+        expect(await verifyToken(revocations, personClaims({ tid: 'ws-alpha' }), { issuedAt: null })).toBe('revoked');
+        expect(
+          await verifyToken(revocations, keyTokenClaims('service_account_key'), { subject: KEYS.serviceAccount.sub }),
+        ).toBe('revoked');
+        // Renewed after the change: accepted.
+        expect(await verifyToken(revocations, personClaims({ tid: 'ws-alpha' }), { issuedAt: nowSeconds() + 10 })).toBe('accepted');
+        await list.revoke('billing', { kind: 'billing', scope: 'app', version: 3 });
+        await revocations.sync();
+        expect(await verifyToken(revocations, personClaims({ tid: 'ws-beta' }))).toBe('revoked');
+      });
+
+      it('TBP-1321: a revoked key is still refused after a plan change', async () => {
+        await list.revoke('billing', { kind: 'billing', scope: 'workspace', id: 'ws-alpha', version: 8 });
+        await list.revoke('sessions', { kind: 'key', id: KEYS.serviceAccount.sub });
+        const revocations = puller();
+        const v = verifierWith(revocations);
+        expect(outcome(await v.verify({ type: 'key', value: 'k-workspace' }))).toBe('revoked');
+        expect(outcome(await v.verify({ type: 'key', value: 'k-personal' }))).toBe('accepted');
+      });
+
+      it("TBP-1321: a change to the workspace itself (suspended, waiting to be deleted, its sign-in rules) still refuses its keys", async () => {
+        await list.revoke('members', { kind: 'workspace', id: 'ws-alpha' });
+        const revocations = puller();
+        const v = verifierWith(revocations);
+        expect(outcome(await v.verify({ type: 'key', value: 'k-workspace' }))).toBe('revoked');
+        expect(outcome(await v.verify({ type: 'key', value: 'k-personal' }))).toBe('revoked');
+        // An app key belongs to no one workspace.
+        expect(outcome(await v.verify({ type: 'key', value: 'k-app' }))).toBe('accepted');
+      });
+
+      it("TBP-1321: a personal key whose maker lost access is still refused after a plan change", async () => {
+        await list.revoke('billing', { kind: 'billing', scope: 'workspace', id: 'ws-alpha', version: 8 });
+        await list.revoke('members', { kind: 'person', id: 'user-bob', workspace: 'ws-alpha' });
+        const revocations = puller();
+        const v = verifierWith(revocations);
+        expect(outcome(await v.verify({ type: 'key', value: 'k-personal' }))).toBe('revoked');
+        expect(outcome(await v.verify({ type: 'key', value: 'k-workspace' }))).toBe('accepted');
+      });
+
       it('a change of ownership refuses no credential by itself, and reaches the listeners', async () => {
         await list.revoke('apps', { kind: 'ownership', id: 'app-shop' });
         const seen: RevocationEntry[] = [];
@@ -366,7 +481,7 @@ export function defineRevocationSuite(runtime: string): void {
       });
 
       it('principle 6 (taking access away works within seconds, everywhere): a copy of the revocation list that misses an entry refuses instead of allowing, until the entry arrives', async () => {
-        const revocations = puller();
+        const revocations = puller({ intervalMs: 2000 });
         await list.revoke('members', { kind: 'person', id: 'user-carol' });
         await list.revoke('members', { kind: 'person', id: 'user-bob' });
         await list.revoke('members', { kind: 'person', id: 'user-dave' });
@@ -516,7 +631,7 @@ export function defineRevocationSuite(runtime: string): void {
       }
 
       it('principle 6 (taking access away works within seconds, everywhere): a cached or replayed page of the revocation list cannot hide a new revocation entry, because the copy of the revocation list counts how far behind it is from the signed checkpoint on each page', async () => {
-        const revocations = puller();
+        const revocations = puller({ intervalMs: 2000 });
         expect(await verifyToken(revocations, personClaims(), { subject: 'user-bob' })).toBe('accepted');
 
         // From here on, something between the copy and the list keeps answering with that first page.
@@ -621,7 +736,7 @@ export function defineRevocationSuite(runtime: string): void {
       });
 
       it('principle 6 (taking access away works within seconds, everywhere): a copy of the revocation list that fell below its floor refuses until it has reloaded from the floor', async () => {
-        const revocations = puller();
+        const revocations = puller({ intervalMs: 2000 });
         expect(await verifyToken(revocations)).toBe('accepted');
 
         // While the copy was away, three entries were written and dropped again, then Bob's.
@@ -647,6 +762,7 @@ export function defineRevocationSuite(runtime: string): void {
       it('principle 6 (taking access away works within seconds, everywhere): a copy of the revocation list that fell below its floor refuses until it has reloaded every entry from the floor, even when the revocation list dropped them early', async () => {
         let failReload = false;
         const revocations = puller({
+          intervalMs: 2000,
           pageSize: 1,
           fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = new URL(String(input));
@@ -737,7 +853,7 @@ export function defineRevocationSuite(runtime: string): void {
       });
 
       it('does not hold every request while the revocation list is not answering: once a refresh has failed, the copy answers within its limit', async () => {
-        const revocations = puller({ maxLagMs: 60_000, timeoutMs: 300 });
+        const revocations = puller({ intervalMs: 2000, maxLagMs: 60_000, timeoutMs: 300 });
         expect(await verifyToken(revocations)).toBe('accepted');
         list.setDown('hang');
         clock += 10_000;

@@ -3,7 +3,7 @@ import { createBilling } from './billing.js';
 import { BillingGate, watchLock, type BillingGateState } from './billing-gate.js';
 import { Discovery, type DiscoveryOptions, type Endpoints, type IssuerMetadata } from './core/discovery.js';
 import { BridgeError } from './core/errors.js';
-import { platformFetch, type Fetch } from './core/http.js';
+import { platformFetch, withClientHeader, withTimeout, type Fetch } from './core/http.js';
 import { defaultStorage, type BridgeStorage } from './core/storage.js';
 import { originOf, secureUrl } from './core/urls.js';
 import { Emitter, type Readable } from './core/util.js';
@@ -16,8 +16,14 @@ import { QuotaEvents, type BillingEventHandlers } from './quota-events.js';
 import { Session, type ChannelLike, type LockManagerLike, type SessionEvents, type SessionState } from './session.js';
 import { browserCeremonies, type WebAuthnCeremonies } from './passkeys.js';
 import { createRecheck } from './recheck.js';
+import { createEmailChange } from './email-change.js';
 import { createHosted } from './hosted.js';
+import { createSecurity } from './security.js';
+import { createLogout } from './logout.js';
+import { signInPlaceOf } from './sign-in-place.js';
 import { createSignIn } from './sign-in.js';
+import { createDeviceSignIn } from './device-sign-in.js';
+import { clientHeaderValue } from './core/packages.js';
 
 export interface BridgeOptions {
   /**
@@ -47,10 +53,38 @@ export interface BridgeOptions {
    * did not register. @default the app's first email-links address
    */
   readonly linkAddress?: string;
+  /**
+   * The language of the screen the person is on, as a language tag (`da`, `nb`, `sv-SE`), or a function that gives it
+   * when asked. Sent with sign-up, sign-in link, password recovery, passkey setup and confirm-it-is-you requests, so
+   * Bridge writes the email in it: without one the email follows the person's own language, then the workspace's, then
+   * English. A value that is not a language tag is left out.
+   */
+  readonly language?: string | (() => string | undefined);
+  /**
+   * @deprecated Not needed: `logout({ redirectTo })` takes the app's browser origins from Bridge (the sign-in options'
+   * `signOut.origins`). Still read for one release: the origins listed here are allowed too.
+   */
+  readonly appOrigins?: readonly string[];
+  /**
+   * The app's own sign-in page, where `logout()` goes when Bridge names no sign-out page (the app's settings list no
+   * sign-out address and its users sign in in the app) and it is given no destination, or one it refuses: a path on
+   * this page's origin. @default '/auth/login'
+   */
+  readonly signedOutPage?: string;
+  /**
+   * How `logout()` takes the browser to its destination. A framework plugin gives its router's, so no page reloads.
+   * `null`: `logout()` only answers where to go. @default `location.assign` in a browser
+   */
+  readonly navigate?: ((to: string) => void | Promise<void>) | null;
   /** The browser's side of passkey ceremonies. @default `@simplewebauthn/browser` */
   readonly webauthn?: WebAuthnCeremonies;
   /** The fetch to call Bridge with. @default the platform fetch */
   readonly fetch?: Fetch;
+  /**
+   * How long the SDK waits for Bridge on each of its own calls before giving up with a `network` error. Not applied to
+   * the app's own API called through `bridge.fetch`. @default 10000
+   */
+  readonly timeoutMs?: number;
   /** Live updates. `false` turns them off. */
   readonly live?: LiveOptions | false;
   /** Fetch flag results as soon as the SDK is ready. @default true */
@@ -73,6 +107,21 @@ export interface BridgeOptions {
   readonly tokenOrigins?: readonly string[];
   /** How the issuer's metadata is read again after a failure. */
   readonly discovery?: DiscoveryOptions;
+  /**
+   * The packages built on this one, such as `{ name: 'bridge-svelte', version: '1.0.0-alpha.19' }`: every request to
+   * Bridge that carries the person's token names them, then auth-core, in the `Bridge-Client` header, so the
+   * app's command center shows which packages and versions it runs. Information only: Bridge never decides on it, and it
+   * costs no extra request (those requests are preflighted for their token anyway).
+   */
+  readonly packages?: readonly { readonly name: string; readonly version: string }[];
+  /**
+   * Server session mode, for an app whose server builds pages and runs the server sign-in session
+   * (`createBridgeServer({ session })`): the page takes its 5-minute access tokens from the app server's same-origin
+   * `token` route instead of holding a refresh token, nothing is kept in `localStorage`, and sign-in codes are traded
+   * by the server, never here. `true` for the routes at `/auth/session`, or the path the server's `session.base` names.
+   * @default false
+   */
+  readonly serverSession?: boolean | string;
   /** For tests: Web Locks, or null for none. */
   readonly locks?: LockManagerLike | null;
   /** For tests: how tabs talk, or null for not at all. */
@@ -136,7 +185,8 @@ function afterReady<T extends object>(api: T, started: () => Promise<void>): T {
 export function createBridge(options: BridgeOptions) {
   if (typeof options?.issuer !== 'string' || options.issuer === '') throw new BridgeError('misconfigured', 'createBridge needs the issuer: the address from the app\'s settings in Bridge.');
   const issuer = options.issuer;
-  const fetchFn = options.fetch ?? platformFetch();
+  // Every request to Bridge that carries a credential names the packages this client runs (Bridge-Client).
+  const fetchFn = withTimeout(withClientHeader(options.fetch ?? platformFetch(), clientHeaderValue(options.packages), issuerOrigin(issuer)), options.timeoutMs);
   const storage = options.storage ?? defaultStorage();
   const events = new Emitter<BridgeEvents>();
   const discovery = new Discovery(issuer, fetchFn, options.discovery);
@@ -153,13 +203,18 @@ export function createBridge(options: BridgeOptions) {
   });
   const onError = (error: unknown) => events.emit('error', error);
   // A 402 for a workspace locked for payment, caught anywhere the SDK or `bridge.fetch` sees one, shows the lock at once.
-  const watchedFetch = watchLock(fetchFn, (status) => gate.markLocked(status));
+  const watchedFetch = withTimeout(watchLock(fetchFn, (status) => gate.markLocked(status)), options.timeoutMs);
 
+  const serverSession = options.serverSession === true ? '/auth/session' : typeof options.serverSession === 'string' ? options.serverSession : null;
+  if (serverSession !== null && !/^\/[A-Za-z0-9._~\-/]*[A-Za-z0-9._~-]$/.test(serverSession)) {
+    throw new BridgeError('misconfigured', `serverSession is true, or the path of the server's session routes such as /auth/session; got ${JSON.stringify(options.serverSession)}.`);
+  }
   const session = new Session({
     issuer,
     endpoints,
     fetch: fetchFn,
     storage,
+    serverSession,
     ...(options.autoRefresh === undefined ? {} : { autoRefresh: options.autoRefresh }),
     ...(options.otherTabWorkspace === undefined ? {} : { otherTabWorkspace: options.otherTabWorkspace }),
     ...(options.locks === undefined ? {} : { locks: options.locks }),
@@ -167,9 +222,31 @@ export function createBridge(options: BridgeOptions) {
   });
   const flags = new Flags({ issuer, endpoints, fetch: watchedFetch, storage, session, onError });
   const live = new Live({ endpoints, fetch: fetchFn, session, onError }, options.live === false ? { enabled: false } : (options.live ?? {}));
-  const flows = createSignIn({ issuer, endpoints, fetch: fetchFn, signUpStorage: options.signUpStorage ?? storage, session, ceremonies: options.webauthn ?? browserCeremonies(), ...(options.linkAddress === undefined ? {} : { linkAddress: options.linkAddress }) });
-  const recheck = createRecheck({ issuer, endpoints, fetch: fetchFn, signUpStorage: options.signUpStorage ?? storage, session, ceremonies: options.webauthn ?? browserCeremonies(), ...(options.linkAddress === undefined ? {} : { linkAddress: options.linkAddress }) });
+  const language = typeof options.language === 'function' ? options.language : () => options.language as string | undefined;
+  const flows = createSignIn({ issuer, endpoints, fetch: fetchFn, signUpStorage: options.signUpStorage ?? storage, session, ceremonies: options.webauthn ?? browserCeremonies(), language, ...(options.linkAddress === undefined ? {} : { linkAddress: options.linkAddress }) });
+  const recheck = createRecheck({ issuer, endpoints, fetch: fetchFn, signUpStorage: options.signUpStorage ?? storage, session, ceremonies: options.webauthn ?? browserCeremonies(), language, ...(options.linkAddress === undefined ? {} : { linkAddress: options.linkAddress }) });
+  const emailChange = createEmailChange({ endpoints, fetch: fetchFn, session, ...(options.linkAddress === undefined ? {} : { linkAddress: options.linkAddress }) });
+  const security = createSecurity({ issuer, endpoints, fetch: fetchFn, session, signUpStorage: options.signUpStorage ?? storage });
   const hosted = createHosted({ issuer, endpoints, fetch: fetchFn, storage: options.signUpStorage ?? storage, session });
+  const deviceSignIn = createDeviceSignIn({ endpoints, fetch: fetchFn, session });
+  const defaultNavigate = (to: string): void => {
+    if (typeof location !== 'undefined' && typeof location.assign === 'function') location.assign(to);
+  };
+  const logout = createLogout({
+    signOut: () => session.signOut(),
+    pageOrigin: () => (typeof location !== 'undefined' && typeof location.origin === 'string' && location.origin !== 'null' ? location.origin : null),
+    appOrigins: options.appOrigins ?? [],
+    signedOutPage: options.signedOutPage ?? '/auth/login',
+    // Where to go, from Bridge: the sign-in options' `signOut`, read when signing out. A Bridge that names no
+    // `signOut` but says the app's users sign in on its hosted page sends them to where that page says they land.
+    settings: async () => {
+      const answer = await flows.signIn.options();
+      if (answer.signOut !== undefined) return answer.signOut;
+      const place = signInPlaceOf(answer);
+      return place?.location === 'hosted' && place.signedOutUrl !== null ? { page: place.signedOutUrl, origins: [] } : undefined;
+    },
+    navigate: options.navigate === undefined ? defaultNavigate : options.navigate,
+  });
   const accounts = createAccounts({ endpoints, fetch: watchedFetch, session, renewed: () => void gate.refresh() });
   const billingReturn = options.billingReturn;
   const billing = createBilling({ endpoints, fetch: watchedFetch, session, renewed: () => void gate.refresh(), ...(billingReturn === undefined ? {} : { returnUrl: typeof billingReturn === 'function' ? billingReturn : () => billingReturn }), changed: () => {
@@ -186,11 +263,14 @@ export function createBridge(options: BridgeOptions) {
   const entitlements = createEntitlements(flags);
 
   let started = false;
+  // While the start restores the stored session: the start loads the flags right after, so a load for the restore would
+  // be a second request on every page that opens signed in.
+  let restoring = false;
   const whoChanged = () => {
     quotas.reset();
     gate.reset();
     flags.reset();
-    void flags.load();
+    if (!(restoring && options.loadFlags !== false)) void flags.load();
     if (started) void live.start();
   };
   for (const name of ['signed-in', 'signed-out', 'workspace-changed', 'session-stale', 'token-refreshed', 'error'] as const) {
@@ -222,12 +302,18 @@ export function createBridge(options: BridgeOptions) {
     if (started) return Promise.resolve();
     starting ??= (async () => {
       await discovery.get({ now });
-      await session.restore();
+      restoring = true;
+      try {
+        await session.restore();
+      } finally {
+        restoring = false;
+      }
       if (options.loadFlags !== false) await flags.load();
       started = true;
       events.emit('ready', { issuer });
       void quotas.refresh();
-      void gate.refresh();
+      // The restore's sign-in may have started this read already: one read per page load.
+      void gate.refreshUnlessRead();
       void live.start();
     })().finally(() => {
       starting = null;
@@ -311,23 +397,80 @@ export function createBridge(options: BridgeOptions) {
         signIn: flows.signIn,
         signUp: flows.signUp,
         magicLink: flows.magicLink,
+        /** Codes by email, on an app set to codes: `emailCode.request(email)`, then the step's `verify(code)`. */
+        emailCode: flows.emailCode,
+        /** Two-step verification, for the signed-in person's Security settings. */
+        security,
         social: flows.social,
+        /** Company login: "Sign in with SSO" by work email, and the company's answer finished here. */
+        companyLogin: flows.companyLogin,
         passkeys: flows.passkeys,
         password: flows.password,
         invites: flows.invites,
+        /** What an email link is, without using it: see `links.preview`. */
+        links: flows.links,
         /** Another app's sign-in request, for Bridge's hosted page: see `request.use`. */
         request: flows.request,
         /** Hosted mode: sign in on the page Bridge hosts for the app, and come back signed in. */
         hosted,
         /** Confirming it is you, for an action that wants a recent sign-in, without signing out. */
         recheck,
-        workspaces: accounts.workspaces,
-        me: accounts.me,
-        team: accounts.team,
+        /**
+         * Sign-in on a device without a keyboard, such as a TV: `start({ name })` on the device gives the code,
+         * the address and `wait()`; `open(code)` on the app's own page lets the signed-in person approve it.
+         */
+        deviceSignIn,
+        /** Changing the sign-in address: confirmed in the current inbox, then the new one (see `EmailChange`). */
+        emailChange,
+        workspaces: {
+          ...accounts.workspaces,
+          /** Removes the person's own user from the workspace they are signed in to, then signs out here and in every tab: their access there ended at Bridge already. */
+          leave: async (workspaceId: string) => {
+            const answer = await accounts.workspaces.leave(workspaceId);
+            await session.signOut();
+            return answer;
+          },
+        },
+        me: {
+          ...accounts.me,
+          /** Deletes the person's own account, then signs out here and in every tab: the session ended at Bridge already. */
+          delete: async () => {
+            const answer = await accounts.me.delete();
+            await session.signOut();
+            return answer;
+          },
+        },
+        team: {
+          ...accounts.team,
+          workspace: {
+            ...accounts.team.workspace,
+            /**
+             * Restores the workspace while it waits to be deleted, then renews the session and the flags at once: Bridge
+             * refuses the tokens that said it waits, and the next one says it is active, so writes work again without signing out.
+             */
+            restore: async () => {
+              const restored = await accounts.team.workspace.restore();
+              await session.refresh({ force: true });
+              // Bridge's flags say what the person may change: read again for the active workspace, not the waiting one.
+              if (options.loadFlags !== false) await flags.load();
+              return restored;
+            },
+          },
+        },
+        /** What happened in the person's workspace (their own activity, unless their role reads the workspace's audit log). */
+        activity: accounts.activity,
         sessions: accounts.sessions,
+        /** Agents asking the person to approve an action: the person's list, and their answer. */
+        approvals: accounts.approvals,
         billing,
-        /** Signs out here, in every tab, and at Bridge. */
+        /** Signs out here, in every tab, and at Bridge. Stays where it is: see `logout` to choose where the person goes. */
         signOut: () => session.signOut(),
+        /**
+         * Signs out, then stays (`{ silent: true }`), goes where you chose (`{ redirectTo }`, only an address of the
+         * app's own), or goes to the app's own sign-in page. Everything listening hears `signed-out`, and the session
+         * ends at Bridge, so a copied token stops working.
+         */
+        logout: logout,
         /** The person's access token, for calling the Child App's own API by hand. Prefer `fetch`. */
         token: () => session.accessToken(),
       },
@@ -384,3 +527,12 @@ export function createBridge(options: BridgeOptions) {
 }
 
 export type Bridge = ReturnType<typeof createBridge>;
+
+/** The issuer's origin, where `Bridge-Client` goes; an issuer that is not a URL names none (and fails at discovery). */
+function issuerOrigin(issuer: string): string {
+  try {
+    return new URL(issuer).origin;
+  } catch {
+    return '';
+  }
+}

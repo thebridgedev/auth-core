@@ -10,14 +10,30 @@
  * not when its token expires. While the list cannot be read, checks answer
  * `unavailable` (503), never yes.
  *
+ * The list is read with the app key (`x-api-key`): Bridge serves an app's
+ * revocation list to that app's own key only, so token checks need
+ * `appKey`; without it every check is refused as misconfigured, never let in.
+ * On a server that can hold a connection, the list is followed the
+ * recommended way: Bridge says over Live when it changed and the server
+ * fetches it then, with a safety fetch once a minute
+ * (`revocationUpdates: 'live'`). On edge and serverless runtimes, or while
+ * Live cannot be reached, it is polled every few seconds instead, as
+ * `revocationUpdates: 'polling'` always does.
+ *
  * Runs on Node and edge runtimes: it uses only `fetch` and Web Crypto.
  */
-import { Discovery, type IssuerMetadata } from '../core/discovery.js';
+import { Discovery, type Endpoints, type IssuerMetadata } from '../core/discovery.js';
 import { BridgeError } from '../core/errors.js';
-import { call, platformFetch, withoutRedirects, type Fetch } from '../core/http.js';
+import { call, platformFetch, withClientHeader, withTimeout, withoutRedirects, type Fetch } from '../core/http.js';
 import { REVOCATION_LANES, ROUTES } from '../core/routes.js';
 import { randomId } from '../core/util.js';
 import { fallbackType, FlagSet, resultsOf, type Hint } from '../flags.js';
+import { clientHeaderValue, type PackageSeen } from '../core/packages.js';
+import { assertLanesAtIssuer } from './lanes.js';
+import { requireCaller, type RequireOptions } from './require.js';
+import { passkeyFilesOf, type PasskeyFiles } from './passkey-files.js';
+import { canHoldConnection, liveRevocationNotices } from './revocation-notices.js';
+import { createServerSession, type ResolvedSession, type ServerSessionOptions } from './session.js';
 import { snapshotOf, type QuotaRead, type QuotaSnapshot } from '../quota.js';
 import {
   createCredentialVerifier,
@@ -46,12 +62,21 @@ export interface Actor {
   readonly appId: string;
   /** The workspace's standing, such as `active`. A workspace that is not active can only be read: `check` refuses a person's writes there. */
   readonly standing: string | null;
+  /**
+   * The person's email, read from the verified token. auth-core always sets it, to null when the token names none (a
+   * key, a job). Optional so that an Actor built by hand (a test fake) needs none: readers treat a missing email like null.
+   */
+  readonly email?: string | null;
 }
 
 export interface BridgeServerOptions {
   /** The issuer, as for the browser SDK. */
   readonly issuer: string;
-  /** The app's own key, for counting usage. Keep it on the server. */
+  /**
+   * The app's own key. Keep it on the server. Token checks need it: the app's revocation list is read with it, as Bridge
+   * serves the list to the app's own key only; without it every check is refused (`misconfigured`). Counting
+   * usage, a workspace's flags and limits need it too.
+   */
   readonly appKey?: string;
   /**
    * The audience Bridge's access tokens name. Read from the issuer's
@@ -59,16 +84,41 @@ export interface BridgeServerOptions {
    */
   readonly audience?: string;
   readonly fetch?: Fetch;
+  /**
+   * How long each call to Bridge for flags and usage may take before it gives up with a `network` error (a write's
+   * workspace check then answers 503). The token checks keep their own 5 second limits. @default 10000
+   */
+  readonly timeoutMs?: number;
   /** How far behind the revocation list may fall before checks answer `unavailable`. @default 300000 (5 minutes) */
   readonly maxLagMs?: number;
-  /** The tighter limit for `verify(..., { strict: true })`, for writes and sensitive actions. @default 30000 */
+  /** The tighter limit for `verify(..., { strict: true })`, for writes and sensitive actions. @default 90000 (90 seconds, as Bridge's own Access Layer) */
   readonly strictLagMs?: number;
-  /** How often to fetch new revocation entries. @default 2000 */
+  /** While polling: how often to fetch new revocation entries while tokens are being checked; once a minute while none are. A check never answers from a copy more than twice this old. @default 5000 */
   readonly revocationIntervalMs?: number;
+  /**
+   * How the revocation list is followed:
+   * - `'live'` (the default, and the recommended way): Bridge says over Live
+   *   when the list changed, and the server fetches it then, within about a
+   *   second, plus a safety fetch once a minute. Needs a server that holds a
+   *   connection; on edge and serverless runtimes, and whenever Live cannot be
+   *   reached, the list is polled instead, by itself.
+   * - `'polling'`: fetch every `revocationIntervalMs` while tokens are checked.
+   *
+   * Either way the signed list is the only proof: a notice only makes the
+   * server fetch sooner, and every fail-closed rule stays the same.
+   * @default 'live'
+   */
+  readonly revocationUpdates?: 'live' | 'polling';
   /** How often counted usage is sent. @default 5000 */
   readonly usageFlushMs?: number;
   /** How long `flags.forVisitor` keeps an answer for the same hints, so a busy public route does not ask Bridge each time. 0 asks every time. @default 10000 */
   readonly visitorFlagsTtlMs?: number;
+  /**
+   * How long `flags.forWorkspace` and `usage.quota(metric, { workspace })` keep an answer for the same workspace (and
+   * hints or metric), so a job that loops over workspaces does not ask Bridge each time. A change made in the dashboard
+   * shows after this time at the latest. 0 asks every time. @default 30000
+   */
+  readonly workspaceReadsTtlMs?: number;
   /** The most reports kept while Bridge cannot take them; past it, the oldest are dropped and logged. @default 10000 */
   readonly maxQueuedReports?: number;
   /**
@@ -85,6 +135,19 @@ export interface BridgeServerOptions {
   readonly discoveryRetryMs?: number;
   /** Debug messages. Never receives a credential. */
   readonly log?: (message: string, details?: Record<string, unknown>) => void;
+  /**
+   * The packages built on this one, such as `{ name: 'bridge-nestjs', version: '1.0.0-alpha.8' }`, as `createBridge` takes
+   * them: every request to Bridge with the app key names them, then auth-core, in the `Bridge-Client` header,
+   * so the app's command center shows the backend without anyone signing in. Information only: Bridge never decides on it.
+   */
+  readonly packages?: readonly { readonly name: string; readonly version: string }[];
+  /**
+   * Turns on the server sign-in session, for an app whose server builds pages: {@link ServerSessionOptions}, with the
+   * app's own `secret` list (required). The server signs the person in itself, keeps the refresh token sealed in a cookie
+   * the page cannot read, and gives the page only 5-minute access tokens. Needs `appKey` too. Without either it refuses
+   * to start. See `server.session`.
+   */
+  readonly session?: ServerSessionOptions;
 }
 
 export interface VerifyOptions {
@@ -188,10 +251,32 @@ export interface UsageHold {
   readonly used: number;
   /** How long Bridge keeps the hold before giving the unit back itself. */
   readonly expiresInSeconds: number;
-  /** The action happened: the unit counts now. Once only; asking again does nothing. */
-  confirm(): Promise<void>;
+  /**
+   * The action happened: the unit counts now. Once only; asking again does nothing. For a gauge, pass the `level` it
+   * is at now that the action happened (your own count): Bridge sets it in the same step that lets the hold go, so the
+   * next request sees it at once and never gets a unit this one used. A level older than one Bridge already
+   * has changes nothing. Resolves with the gauge's level Bridge now holds when it took the level (null when it took
+   * none: a counter, or a Bridge that does not take one yet, so report the level as before).
+   */
+  confirm(options?: ConfirmOptions): Promise<ConfirmAnswer>;
   /** The action did not happen: the unit goes back. Once only; a hold already gone is not an error. */
   giveBack(): Promise<void>;
+}
+
+/** What a confirm answers: the gauge's level Bridge holds now when the confirm carried one it took, null otherwise. */
+export interface ConfirmAnswer {
+  readonly level: number | null;
+}
+
+export interface ConfirmOptions {
+  /** A gauge's level now, the confirmed unit included: a whole number of 0 or more. Leave out for a counter. */
+  readonly level?: number;
+  /**
+   * When the level was counted: take it just before counting. Bridge keeps the level counted last, so of two requests
+   * that finish close together, the one that counted earlier (and may have missed the other's) never replaces the
+   * other's. @default now
+   */
+  readonly countedAt?: Date;
 }
 
 export interface HoldOptions {
@@ -219,6 +304,7 @@ function refusedForGood(error: unknown): boolean {
 
 function publicActor(actor: VerifiedActor): Actor {
   const standing = actor.claims['wst'];
+  const email = actor.claims['email'];
   return Object.freeze({
     kind: actor.kind,
     id: actor.id,
@@ -227,6 +313,7 @@ function publicActor(actor: VerifiedActor): Actor {
     sessionId: actor.credential.sessionId,
     appId: actor.appId,
     standing: typeof standing === 'string' ? standing : null,
+    email: typeof email === 'string' && email !== '' ? email : null,
   });
 }
 
@@ -253,10 +340,17 @@ export function createBridgeServer(options: BridgeServerOptions) {
   if (options.appKey && typeof window !== 'undefined' && typeof document !== 'undefined') {
     throw new BridgeError('misconfigured', 'createBridgeServer holds the app key and runs only on a server, never in a browser.');
   }
-  const fetchFn = options.fetch ?? platformFetch();
+  // Every request to Bridge that carries a credential names the packages this server runs (Bridge-Client).
+  const givenFetch = withClientHeader(options.fetch ?? platformFetch(), clientHeaderValue(options.packages), issuerOrigin(options.issuer));
+  const fetchFn = withTimeout(givenFetch, options.timeoutMs);
   // The key set, the revocation lanes and key introspection are read only where the metadata says, never via a redirect.
-  const guardedFetch = withoutRedirects(fetchFn);
-  const strictLagMs = options.strictLagMs ?? 30_000;
+  const guardedFetch = withoutRedirects(givenFetch);
+  // 90 seconds, as Bridge's own Access Layer refuses writes; reads stay at 5 minutes (`maxLagMs`).
+  const strictLagMs = options.strictLagMs ?? 90_000;
+  const revocationUpdates = options.revocationUpdates ?? 'live';
+  if (revocationUpdates !== 'live' && revocationUpdates !== 'polling') {
+    throw new BridgeError('misconfigured', `revocationUpdates is 'live' or 'polling'; got ${JSON.stringify(revocationUpdates)}.`);
+  }
   const maxQueued = options.maxQueuedReports ?? 10_000;
   let metadata: IssuerMetadata | null = null;
   let verifier: CredentialVerifier | null = null;
@@ -264,6 +358,15 @@ export function createBridgeServer(options: BridgeServerOptions) {
   // Read when it can be, shared by token checks, flags and usage. A failed read is tried again later, never kept.
   const discovery = new Discovery(options.issuer, fetchFn, { retryMinMs: options.discoveryRetryMs ?? 1000 });
   let settingUp: Promise<void> | null = null;
+
+  /** The app key, which the revocation list is read with; null without one, when no token can be checked. */
+  const appKey = options.appKey === undefined || options.appKey === '' ? null : options.appKey;
+
+  /** Whether the list is followed by Live's notices: asked for, where a connection can be held. */
+  function listensForNotices(): boolean {
+    if (revocationUpdates === 'polling') return false;
+    return canHoldConnection();
+  }
 
   async function build(): Promise<void> {
     const endpoints = await discovery.get();
@@ -282,22 +385,30 @@ export function createBridgeServer(options: BridgeServerOptions) {
       lanes[lane] = url;
     }
     const keySet = createKeySet({ url: jwksUrl, fetch: guardedFetch });
-    const made = createRevocationPuller({
-      appId: found.appId,
-      lanes,
-      keySet,
-      fetch: guardedFetch,
-      ...(options.maxLagMs === undefined ? {} : { maxLagMs: options.maxLagMs }),
-      ...(options.revocationIntervalMs === undefined ? {} : { intervalMs: options.revocationIntervalMs }),
-      ...(options.log === undefined ? {} : { log: options.log }),
-    }).start();
+    // The list is read with the app key, and only where the issuer is: no key, no list, and no token passes.
+    if (appKey === null) options.log?.('No app key: the revocation list cannot be read, so every token check is refused. Pass `appKey`.');
+    else assertLanesAtIssuer(lanes, options.issuer);
+    const made =
+      appKey === null
+        ? null
+        : createRevocationPuller({
+            appId: found.appId,
+            lanes,
+            keySet,
+            fetch: guardedFetch,
+            headers: { 'x-api-key': appKey },
+            ...(options.maxLagMs === undefined ? {} : { maxLagMs: options.maxLagMs }),
+            ...(options.revocationIntervalMs === undefined ? {} : { intervalMs: options.revocationIntervalMs }),
+            ...(options.log === undefined ? {} : { log: options.log }),
+            ...(listensForNotices() ? { notices: liveRevocationNotices({ endpoints: () => discovery.get(), fetch: fetchFn, appKey, ...(options.log === undefined ? {} : { log: options.log }) }) } : {}),
+          }).start();
     verifier = createCredentialVerifier({
       appId: found.appId,
       issuer: found.issuer,
       audience,
       keySet,
       ...(found.endpoints.introspect === undefined ? {} : { introspectionUrl: found.endpoints.introspect }),
-      revocationCheck: made.check,
+      revocationCheck: made === null ? noRevocationList : made.check,
       fetch: guardedFetch,
       ...(options.log === undefined ? {} : { log: options.log }),
     });
@@ -317,6 +428,25 @@ export function createBridgeServer(options: BridgeServerOptions) {
   const ready = setUp();
   ready.catch(() => undefined);
 
+  // The server sign-in session: off unless asked for, and then only with the app key.
+  // Refused at start, never on each request: a server that could seal no cookie or trade no code must not start quietly.
+  const sessionWanted = options.session !== undefined && (options.session as unknown) !== false && options.session !== null;
+  if (sessionWanted && appKey === null) {
+    throw new BridgeError('misconfigured', '[bridge] createBridgeServer: session mode needs the app key (appKey is empty). It trades sign-in codes, renews and ends sessions with it: pass `appKey`.');
+  }
+  const signInSession =
+    !sessionWanted || appKey === null
+      ? null
+      : createServerSession({
+          issuer: options.issuer,
+          appKey,
+          options: options.session as ServerSessionOptions,
+          fetch: fetchFn,
+          endpoints: () => discovery.get(),
+          check: (request) => check(request),
+          log: options.log,
+        });
+
   /**
    * Checks the request's credential: `Authorization: Bearer <token>`, or `x-api-key: <key>`.
    *
@@ -333,6 +463,8 @@ export function createBridgeServer(options: BridgeServerOptions) {
       const reason = cause instanceof Error ? cause.message : String(cause);
       return { ok: false, error: new BridgeError('unavailable', `Credentials cannot be checked yet: ${reason}`, { status: 503, code: 'unavailable', cause }) };
     }
+    // Without the app key the revocation list cannot be read: no token or key passes, ever.
+    if (puller === null) return { ok: false, error: noAppKey() };
     const verification = await (verifier as CredentialVerifier).verifyRequest(request);
     if (!verification.ok) {
       const { reason, message } = verification.refusal;
@@ -449,6 +581,39 @@ export function createBridgeServer(options: BridgeServerOptions) {
       });
     }
     return answer;
+  }
+
+  // Reads for one named workspace with the app key, from a server with no request in hand (a scheduled job, an admin
+  // task): kept briefly per workspace and hints (flags) or per workspace and metric (a limit). A failed read is never kept.
+  const workspaceTtlMs = options.workspaceReadsTtlMs ?? 30_000;
+  const workspaceAnswers = new Map<string, { until: number; answer: Promise<unknown> }>();
+  const MAX_WORKSPACE_ANSWERS = 500;
+
+  function keptForWorkspace<T>(cacheKey: string, read: () => Promise<T>): Promise<T> {
+    const now = Date.now();
+    const kept = workspaceAnswers.get(cacheKey);
+    if (kept !== undefined && kept.until > now) return kept.answer as Promise<T>;
+    const answer = read();
+    if (workspaceTtlMs > 0) {
+      workspaceAnswers.delete(cacheKey);
+      if (workspaceAnswers.size >= MAX_WORKSPACE_ANSWERS) workspaceAnswers.delete(workspaceAnswers.keys().next().value as string);
+      workspaceAnswers.set(cacheKey, { until: now + workspaceTtlMs, answer });
+      answer.catch(() => {
+        if (workspaceAnswers.get(cacheKey)?.answer === answer) workspaceAnswers.delete(cacheKey);
+      });
+    }
+    return answer;
+  }
+
+  /** The app key, for a read that names its workspace; a clear error when it is not configured. */
+  function appKeyFor(what: string): string {
+    if (options.appKey === undefined || options.appKey === '') throw new BridgeError('misconfigured', `${what} needs the app key: pass \`appKey\`.`);
+    return options.appKey;
+  }
+
+  function namedWorkspace(workspace: unknown): string {
+    if (typeof workspace !== 'string' || !WORKSPACE_ID.test(workspace)) throw new BridgeError('invalid', `"${String(workspace)}" is not a workspace id.`);
+    return workspace;
   }
 
   // Counting usage.
@@ -625,7 +790,43 @@ export function createBridgeServer(options: BridgeServerOptions) {
     return { workspace: workspaceFor(actor, named), endpoints: await discovery.get(), apiKey: options.appKey };
   }
 
-  return {
+  async function readQuota(workspace: string, metric: string, apiKey: string): Promise<QuotaSnapshot | null> {
+    const endpoints = await discovery.get();
+    const answer = await call<QuotaRead | null | undefined>(fetchFn, endpoints.url(ROUTES.usageQuota, { metric }), { method: 'GET', apiKey, headers: { 'Bridge-Workspace': workspace } });
+    return snapshotOf(metric, answer.body) ?? null;
+  }
+
+  /**
+   * A metric's quota for the caller's workspace, read now: what is used
+   * (open holds not counted), the limit, the policy (`hard` or `metered`)
+   * and the warning level. Null when the plan sets no limit on the
+   * metric. Needs the app key. Throws when Bridge cannot answer: a check
+   * that could not be made is not a yes.
+   */
+  function quota(actor: Actor, metric: string, quotaOptions?: { readonly workspace?: string }): Promise<QuotaSnapshot | null>;
+  /**
+   * A metric's quota for a named workspace, with no caller: for a scheduled
+   * job or an admin task. Read with the app key and `Bridge-Workspace`; a
+   * workspace of another app is refused by Bridge. Kept for
+   * `workspaceReadsTtlMs` per workspace and metric. Throws when Bridge
+   * cannot answer, and a failed read is never kept.
+   */
+  function quota(metric: string, quotaOptions: { readonly workspace: string }): Promise<QuotaSnapshot | null>;
+  async function quota(first: Actor | string, second?: string | { readonly workspace?: string }, third: { readonly workspace?: string } = {}): Promise<QuotaSnapshot | null> {
+    if (typeof first === 'string') {
+      const metric = first;
+      const apiKey = appKeyFor('Reading a limit');
+      if (!METRIC.test(metric)) throw new BridgeError('invalid', `"${metric}" is not a metric name: lower case, dot-separated, such as projects.`);
+      const named = (second as { readonly workspace?: string } | undefined)?.workspace;
+      if (named === undefined) throw new BridgeError('invalid', 'Name the workspace the limit is for: `quota(metric, { workspace })`.');
+      const workspace = namedWorkspace(named);
+      return keptForWorkspace(JSON.stringify(['quota', workspace, metric]), () => readQuota(workspace, metric, apiKey));
+    }
+    const { workspace, apiKey } = await usageCall(first, second as string, third.workspace);
+    return readQuota(workspace, second as string, apiKey);
+  }
+
+  const api = {
     ready,
     /** What the issuer published. Available once `ready` resolves. */
     metadata: (): IssuerMetadata => {
@@ -633,6 +834,34 @@ export function createBridgeServer(options: BridgeServerOptions) {
       return metadata;
     },
     check,
+    /**
+     * The one server sign-in check: the caller, or the refusal, decided as bridge-nestjs 1.0 decides
+     * a route (the backend credentials reference). `accept` says which credential counts (`jwt`, `api_token`
+     * or `any`); `featureFlag` is the flag that must be on for the caller, and what lets a key in; `public: true` opens
+     * the route to callers with no credential. Throws a {@link BridgeRefusal}: 401 without a credential or with one that
+     * does not check out, 403 `KEY_ROUTE_NOT_OPEN` for a key on a route with no `featureFlag` that is not `public`, 403
+     * or 402 with the feature-refusal body when the flag is off, 402 or 403 for a person's write in a workspace that is
+     * locked or not active, and 503 while Bridge cannot be checked, never a yes. Answer it with `refusal.response()`.
+     *
+     * ```ts
+     * try {
+     *   const caller = await server.require(request, { featureFlag: 'reports' });
+     * } catch (error) {
+     *   if (error instanceof BridgeRefusal) return error.response();
+     *   throw error;
+     * }
+     * ```
+     *
+     * Resolves with null only for `public: true` and no credential that checks out. `verify` stays the low-level check.
+     */
+    async require(request: RequestLike, requireOptions: RequireOptions = {}): Promise<Actor | null> {
+      const { actor } = await requireCaller<Actor>(
+        { check, forRequest: (credentials, hints, forOptions) => api.flags.forRequest(credentials, hints, forOptions), forVisitor: () => api.flags.forVisitor() },
+        request,
+        requireOptions,
+      );
+      return actor;
+    },
     /** Checks the request's credential and returns its Actor, or throws a `BridgeError` (401, or 503 while Bridge cannot be checked). */
     async verify(request: RequestLike, verifyOptions: VerifyOptions = {}): Promise<Actor> {
       const result = await check(request, verifyOptions);
@@ -683,6 +912,36 @@ export function createBridgeServer(options: BridgeServerOptions) {
        * Bridge not being reachable, gives an empty set: every flag gives its
        * fallback.
        */
+      /**
+       * One workspace's flag results, read with the app key and no incoming
+       * request: for a scheduled job or an admin task that serves many
+       * workspaces. The key is sent with `Bridge-Workspace`, so Bridge works
+       * the results out for that workspace's plan.
+       *
+       * The results are the app key's: rules on the workspace's plan and on
+       * the key's privileges apply; rules on a person (a role, a user, an
+       * email, a percentage by user) never match, as for any key.
+       *
+       * Bridge decides which workspaces the key reaches: a workspace of
+       * another app is refused by Bridge, and that refusal is thrown (a
+       * `BridgeError` with Bridge's status). When Bridge cannot answer, the
+       * gate fails closed: an empty set, so every flag gives its fallback.
+       * An answer is kept for `workspaceReadsTtlMs` per workspace and hints.
+       * Needs the app key.
+       */
+      async forWorkspace(workspace: string, hints: Readonly<Record<string, Hint>> = {}): Promise<FlagSet> {
+        const apiKey = appKeyFor("Reading a workspace's flags");
+        const named = namedWorkspace(workspace);
+        const cacheKey = JSON.stringify(['flags', named, Object.entries(hints).sort(([a], [b]) => (a < b ? -1 : 1))]);
+        try {
+          return await keptForWorkspace(cacheKey, () => readFlags({ apiKey, workspace: named }, hints));
+        } catch (error) {
+          if (error instanceof BridgeError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) throw error;
+          // Gates fail closed: every flag gives its fallback while Bridge cannot answer.
+          options.log?.("A workspace's flag results could not be read; every flag gives its fallback.", { workspace: named, error: error instanceof Error ? error.message : String(error) });
+          return new FlagSet();
+        }
+      },
       async forVisitor(hints: Readonly<Record<string, Hint>> = {}): Promise<FlagSet> {
         try {
           return await readVisitorFlags(hints);
@@ -723,21 +982,31 @@ export function createBridgeServer(options: BridgeServerOptions) {
       /**
        * Sets a gauge metric's level for the caller's workspace: how many
        * exist now (projects, storage), not an amount to add. Queued and sent
-       * like `count`; a level still waiting for the same metric is replaced,
-       * since only the last one matters. For a metric the plan declares as a
-       * gauge; Bridge adds the level up on a counter.
+       * like `count`; a level still waiting for the same metric is replaced
+       * by one counted later, since only the last one matters. For a metric
+       * the plan declares as a gauge; Bridge adds the level up on a counter.
+       *
+       * `countedAt`: when the level was counted (take it just before
+       * counting; default now). Bridge keeps the level counted last, so a
+       * count read before another request's create, and sent after it, never
+       * puts the level below what exists.
        */
-      set(actor: Actor, metric: string, level: number, setOptions: { readonly id?: string; readonly workspace?: string } = {}): void {
+      set(actor: Actor, metric: string, level: number, setOptions: { readonly id?: string; readonly workspace?: string; readonly countedAt?: Date } = {}): void {
         if (options.appKey === undefined || options.appKey === '') throw new BridgeError('misconfigured', 'Setting usage needs the app key: pass `appKey`.');
         if (!METRIC.test(metric)) throw new BridgeError('invalid', `"${metric}" is not a metric name: lower case, dot-separated, such as projects.`);
         if (!Number.isFinite(level) || level < 0) throw new BridgeError('invalid', 'The level is a number of 0 or more.');
         const workspace = workspaceFor(actor, setOptions.workspace);
         const id = setOptions.id ?? randomId();
         if (!REPORT_ID.test(id)) throw new BridgeError('invalid', 'A report id is 1 to 200 visible characters, with no spaces.');
-        const replaced = queue.filter((report) => report.level === true && report.metric === metric && report.workspace === workspace);
-        queue = queue.filter((report) => !replaced.includes(report));
-        forget(replaced);
-        const report: UsageReport = { id, metric, quantity: level, workspace, time: new Date().toISOString(), level: true };
+        const countedAt = setOptions.countedAt ?? new Date();
+        if (!(countedAt instanceof Date) || Number.isNaN(countedAt.getTime())) throw new BridgeError('invalid', 'countedAt is the time the level was counted.');
+        const time = countedAt.toISOString();
+        const waiting = queue.filter((report) => report.level === true && report.metric === metric && report.workspace === workspace);
+        // A level counted earlier than the one waiting is older news: Bridge would keep the waiting one, so it stays (of two counted at once, the higher).
+        if (waiting.some((report) => report.time > time || (report.time === time && report.quantity >= level))) return;
+        queue = queue.filter((report) => !waiting.includes(report));
+        forget(waiting);
+        const report: UsageReport = { id, metric, quantity: level, workspace, time, level: true };
         queue.push(report);
         keep([report]);
         if (queue.length >= MAX_BATCH) void flush();
@@ -767,12 +1036,15 @@ export function createBridgeServer(options: BridgeServerOptions) {
           body: { metric, decision, quantity },
         });
         const held = answer.body;
-        let done: Promise<void> | null = null;
-        const finish = (route: typeof ROUTES.usageHoldConfirm | typeof ROUTES.usageHoldGiveBack, goneIsFine: boolean): Promise<void> => {
-          done ??= call(fetchFn, endpoints.url(route, { holdId: held.id }), { method: route.method, apiKey, headers: { 'Bridge-Workspace': workspace } }).then(
-            () => undefined,
-            (error: unknown) => {
-              if (goneIsFine && error instanceof BridgeError && error.status === 404) return;
+        let done: Promise<ConfirmAnswer> | null = null;
+        const finish = (route: typeof ROUTES.usageHoldConfirm | typeof ROUTES.usageHoldGiveBack, goneIsFine: boolean, body?: Record<string, unknown>): Promise<ConfirmAnswer> => {
+          done ??= call<{ level?: unknown } | null | undefined>(fetchFn, endpoints.url(route, { holdId: held.id }), { method: route.method, apiKey, headers: { 'Bridge-Workspace': workspace }, ...(body === undefined ? {} : { body }) }).then(
+            (answered): ConfirmAnswer => {
+              const level = answered.body?.level;
+              return { level: typeof level === 'number' && Number.isSafeInteger(level) && level >= 0 ? level : null };
+            },
+            (error: unknown): ConfirmAnswer => {
+              if (goneIsFine && error instanceof BridgeError && error.status === 404) return { level: null };
               // Not finished: asking again may work.
               done = null;
               throw error;
@@ -786,26 +1058,47 @@ export function createBridgeServer(options: BridgeServerOptions) {
           limit: held.limit,
           used: held.used,
           expiresInSeconds: held.expiresInSeconds,
-          confirm: () => finish(ROUTES.usageHoldConfirm, false),
-          giveBack: () => finish(ROUTES.usageHoldGiveBack, true),
+          confirm: (confirmOptions: ConfirmOptions = {}) => {
+            const { level, countedAt = new Date() } = confirmOptions;
+            if (level === undefined) return finish(ROUTES.usageHoldConfirm, false);
+            if (!Number.isSafeInteger(level) || level < 0) return Promise.reject(new BridgeError('invalid', 'A gauge level is a whole number of 0 or more.'));
+            if (!(countedAt instanceof Date) || Number.isNaN(countedAt.getTime())) return Promise.reject(new BridgeError('invalid', 'countedAt is the time the level was counted.'));
+            // The time the level was counted: Bridge keeps the newest level, so one counted earlier never replaces it.
+            return finish(ROUTES.usageHoldConfirm, false, { level, time: countedAt.toISOString() });
+          },
+          giveBack: () => finish(ROUTES.usageHoldGiveBack, true).then(() => undefined),
         };
       },
-      /**
-       * A metric's quota for the caller's workspace, read now: what is used
-       * (open holds not counted), the limit, the policy (`hard` or `metered`)
-       * and the warning level. Null when the plan sets no limit on the
-       * metric. Needs the app key. Throws when Bridge cannot answer: a check
-       * that could not be made is not a yes.
-       */
-      async quota(actor: Actor, metric: string, quotaOptions: { readonly workspace?: string } = {}): Promise<QuotaSnapshot | null> {
-        const { workspace, endpoints, apiKey } = await usageCall(actor, metric, quotaOptions.workspace);
-        const answer = await call<QuotaRead | null | undefined>(fetchFn, endpoints.url(ROUTES.usageQuota, { metric }), { method: 'GET', apiKey, headers: { 'Bridge-Workspace': workspace } });
-        return snapshotOf(metric, answer.body) ?? null;
-      },
+      quota,
       /** Sends what is counted now. Call it before a short-lived process ends. */
       flush,
       /** How many reports wait to be sent. */
       pending: () => queue.length,
+    },
+    /**
+     * The files the app's passkey domain serves so its registered iPhone and Android apps may use its passkeys:
+     * Apple's `/.well-known/apple-app-site-association` and Android's `/.well-known/assetlinks.json`, with their exact
+     * contents, each null while no app of that platform is registered. Read from Bridge's public route, without the app
+     * key, on every call: keep it yourself for a few minutes. Throws when Bridge cannot answer.
+     */
+    async passkeyFiles(): Promise<PasskeyFiles> {
+      const endpoints = await discovery.get();
+      return passkeyFilesOf((await call<unknown>(fetchFn, endpoints.url(ROUTES.passkeyFiles), { method: 'GET' })).body);
+    },
+    /**
+     * The server sign-in session (`createBridgeServer({ session })`). Off: both answer null.
+     *
+     * - `handle(request, { address })`: answers the session routes under `session.base` (`/auth/session/start`,
+     *   `/callback`, `/token`, `/workspace`, `/sign-out`) with a `Response`, or null for any other request. `address` is
+     *   the client's address, which sign-in starts are limited by (10 a minute).
+     * - `resolve(request)`: opens the session for one request: renews the access token when needed, checks it like any
+     *   bearer (signature, expiry, revocation list) and applies the cross-site rule for writes. Put its
+     *   `authorization` on the request before `require` and the flag reads, and its `setCookie` lines on the response.
+     *   Null when the request brings its own bearer or key (that one wins) or has no session cookie.
+     */
+    session: {
+      handle: (request: Request, handleOptions: { readonly address?: string } = {}): Promise<Response | null> => (signInSession === null ? Promise.resolve(null) : signInSession.handle(request, handleOptions)),
+      resolve: (request: Request): Promise<ResolvedSession | null> => (signInSession === null ? Promise.resolve(null) : signInSession.resolve(request)),
     },
     /** How the revocation list is followed, for a health check. */
     status(): RevocationListStatus | null {
@@ -818,16 +1111,62 @@ export function createBridgeServer(options: BridgeServerOptions) {
       puller?.stop();
     },
   };
+  return api;
 }
 
 export type BridgeServer = ReturnType<typeof createBridgeServer>;
+
+/**
+ * A fetch for a package's own calls to Bridge (a NestJS or Express management client) that names `packages`, then
+ * auth-core, in the `Bridge-Client` header, by the rule `createBridgeServer` and `createBridgeManagement` follow: only
+ * on a request to the issuer's origin, only beside a credential (`Authorization` or `x-api-key`), and never over a
+ * `Bridge-Client` the request names already. Everything else goes through unchanged. Information only: Bridge never
+ * decides on it.
+ */
+export function bridgeClientFetch(options: { readonly issuer: string; readonly packages?: readonly PackageSeen[]; readonly fetch?: Fetch }): Fetch {
+  return withClientHeader(options.fetch ?? platformFetch(), clientHeaderValue(options.packages), issuerOrigin(options.issuer));
+}
 
 export { createBridgeManagement, MANAGEMENT_TIMEOUT_MS } from './management.js';
 export type { BridgeManagement, Change, EventQuery, EventResult, FlagFields, ManagedFlag, ManagementArea, ManagementOptions, ManagementRequest, Revision } from './management.js';
 export { BridgeError, isBridgeError } from '../core/errors.js';
 export type { BridgeErrorKind } from '../core/errors.js';
 export { FlagSet } from '../flags.js';
+export { BridgeRefusal } from './require.js';
+export type { AppleAppSiteAssociation, AssetLink, PasskeyFiles } from './passkey-files.js';
+export type { RequireOptions } from './require.js';
+export type { ResolvedSession, ServerSessionOptions } from './session.js';
 export { DEFAULT_MANAGE_ROUTE, ENTITLEMENT_FLAG_PREFIX, entitlementFlag, isLimitReached, quotaExceededBody } from '../quota.js';
 export type { QuotaExceededBody, QuotaSnapshot } from '../quota.js';
 export type { LimitReached } from '../core/errors.js';
 export type { FlagReason, FlagResult, Hint } from '../flags.js';
+export {
+  bridgeMcpGuard,
+  mcpChallenge,
+  protectedResourceMetadata,
+  protectedResourceMetadataPaths,
+  protectedResourceMetadataUrl,
+  scopesAllowDelete,
+  PROTECTED_RESOURCE_METADATA_PATH,
+} from './mcp.js';
+export { approvalFlag, createApprovals } from './approvals.js';
+export type { ApprovalRequest, ApprovalResult, ApprovalSubject, ApprovalsOptions, BridgeApprovals } from './approvals.js';
+export type { McpCaller, McpCheck, McpGuard, McpGuardOptions, McpRefusal, McpRequestLike, ProtectedResourceMetadata, ProtectedResourceOptions } from './mcp.js';
+
+/** The issuer's origin, where `Bridge-Client` goes; an issuer that is not a URL names none (and fails at discovery). */
+function issuerOrigin(issuer: string): string {
+  try {
+    return new URL(issuer).origin;
+  } catch {
+    return '';
+  }
+}
+
+/** Without the app key the revocation list cannot be read: a check is never a yes. */
+function noRevocationList(): never {
+  throw new BridgeError('misconfigured', noAppKey().message);
+}
+
+function noAppKey(): BridgeError {
+  return new BridgeError('misconfigured', "Checking tokens needs the app key: pass `appKey`. Bridge serves the app's revocation list to its own key only, and a token is never accepted without that list.", { status: 500, code: 'misconfigured' });
+}

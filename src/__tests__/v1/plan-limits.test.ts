@@ -73,6 +73,8 @@ describe('quota snapshots: today\'s shape', () => {
     expect(snapshotOf('api.calls', { metric: 'api.calls', used: 12, limit: 10, remaining: 0, warningLevel: 'critical', policy: 'metered', kind: 'counter', unitAmount: 0.002, currency: 'usd', overageEstimate: 0.004, overcap: true })).toMatchObject({ policy: 'metered', unitAmount: 0.002, currency: 'usd', overageEstimate: 0.004, overcap: true, percent_used: 1.2 });
     expect(snapshotOf('seats', { metric: 'seats', used: 2, limit: 3, remaining: 1, kind: 'gauge', source: 'membership' })).toMatchObject({ source: 'membership', warningLevel: null });
     // As 0.9 did: no limit is no snapshot, no policy reads as metered, no kind as a counter, a limit of 0 has no percent.
+    expect(snapshotOf('qr.codes', { metric: 'qr.codes', name: 'Codes', used: 4, limit: 3, remaining: -1, policy: 'metered' })).toMatchObject({ metric: 'qr.codes', label: 'Codes' });
+    expect(snapshotOf('qr.codes', { metric: 'qr.codes', name: '', used: 4, limit: 3, remaining: -1 })).toMatchObject({ label: 'qr.codes' });
     expect(snapshotOf('x', null)).toBeUndefined();
     expect(snapshotOf('x', { metric: 'x', used: 0, limit: 0, remaining: 0 })).toMatchObject({ policy: 'metered', kind: 'counter', percent_used: 0, overcap: false });
   });

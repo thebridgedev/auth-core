@@ -34,11 +34,21 @@ import type { RevocationVerdict } from './revocation.js';
  * | `person`    | The person's tokens and personal keys issued before `before`, in `workspace` only when it is set |
  * | `workspace` | Every credential bound to workspace `id` issued before `before`          |
  * | `role`      | Tokens carrying role `id` in `workspace`, issued before `before`         |
- * | `billing`   | Credentials of the workspace `id` (scope `workspace`) or of the whole app (scope `app`) issued before `before`, so they are renewed with the new plan |
+ * | `billing`   | Tokens of the workspace `id` (scope `workspace`) or of the whole app (scope `app`) issued before `before`, so they are renewed with the new plan. Not a key the issuer checks (below) |
  * | `ownership` | Nothing by itself: who owns the app `id` changed. It reaches `onEntry` listeners, which drop what they cached about it |
  *
  * A credential that does not say when it was issued is refused by every
  * entry with a `before` that matches it: nothing proves it is newer.
+ *
+ * A `billing` entry asks for renewal, not removal: a token carries the old
+ * plan until it is renewed. A key checked by the issuer's introspection
+ * carries no plan and is asked about live, so a billing entry does not cut
+ * it. Bridge does the same: its Access Layer swaps a key for a new
+ * token whenever a billing cutoff refuses the old one, and the token endpoint
+ * decides on the key as it is now. Every other entry still applies to keys:
+ * `key` (the key revoked), `person` (a personal key's maker) and `workspace`
+ * (the workspace suspended, waiting to be deleted, or its sign-in rules
+ * changed), which the introspection answer does not report by itself.
  */
 
 /** The format version this package reads and asks the list for. */
@@ -214,6 +224,8 @@ export class RevocationIndex {
   private readonly clients = new Map<string, number>();
   private readonly people = new Map<string, number>();
   private readonly workspaces = new Map<string, number>();
+  /** `billing` entries with scope `workspace`: kept apart from `workspace` entries, since they do not cut a key the issuer checks. */
+  private readonly billingWorkspaces = new Map<string, number>();
   private readonly roles = new Map<string, number>();
   private appCutoff: number | null = null;
 
@@ -250,7 +262,7 @@ export class RevocationIndex {
         if (entry.scope === 'app') {
           if (this.appCutoff === null || before > this.appCutoff) this.appCutoff = before;
         } else {
-          later(this.workspaces, id, before);
+          later(this.billingWorkspaces, id, before);
         }
         break;
       case 'ownership':
@@ -275,6 +287,8 @@ export class RevocationIndex {
     // A credential that does not say when it was issued cannot be newer than any cutoff.
     const issuedAt = credential.issuedAt === null ? -Infinity : credential.issuedAt * 1000;
     const cut = (cutoff: number | undefined | null) => cutoff !== undefined && cutoff !== null && issuedAt < cutoff;
+    // A key the issuer checks live carries no plan to renew: billing entries do not cut it.
+    const renewsWithPlan = !(credential.checkedBy === 'introspection' && KEY_KINDS.includes(actor.kind));
 
     const clientId = actor.claims.client_id;
     if (typeof clientId === 'string' && cut(this.clients.get(clientId))) {
@@ -287,14 +301,17 @@ export class RevocationIndex {
       }
     }
     if (actor.workspaceId !== null) {
-      if (cut(this.workspaces.get(actor.workspaceId))) {
+      if (
+        cut(this.workspaces.get(actor.workspaceId)) ||
+        (renewsWithPlan && cut(this.billingWorkspaces.get(actor.workspaceId)))
+      ) {
         return revoked('Access to the workspace changed; a new credential is needed.');
       }
       if (actor.role !== null && cut(this.roles.get(`${actor.role}${SEP}${actor.workspaceId}`))) {
         return revoked('The role changed; a new credential is needed.');
       }
     }
-    if (cut(this.appCutoff)) return revoked("The app's plan changed; a new credential is needed.");
+    if (renewsWithPlan && cut(this.appCutoff)) return revoked("The app's plan changed; a new credential is needed.");
     return NOT_REVOKED;
   }
 }

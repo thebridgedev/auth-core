@@ -327,6 +327,38 @@ describe('session: a refresh Bridge refuses with 403 ends the session cleanly', 
     }
   });
 
+  it('a renewal refused because the workspace now asks for a second step ends the session as second-step-required, revoked, never retried', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { fake } = issuerWithPeople();
+      let refuse = false;
+      const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const body = bodyOf(init);
+        if (refuse && urlOf(input).endsWith('/token') && body['grant_type'] === 'refresh_token') {
+          return Response.json({ error: 'insufficient_user_authentication', needs: 'second_step' }, { status: 403 });
+        }
+        return fake.fetch(input, init);
+      }) as typeof fetch;
+      const storage = memoryStorage();
+      const client = clientOn(fake, { storage, fetch: fetchFn });
+      const outs: string[] = [];
+      client.on('signed-out', ({ reason: why }) => outs.push(why));
+      await signedIn(client);
+      refuse = true;
+      vi.setSystemTime(Date.now() + 301_000);
+      await expect(client.token()).rejects.toMatchObject({ kind: 'signed-out' });
+      expect(client.session.get()).toEqual({ status: 'signed-out', reason: 'second-step-required' });
+      expect(outs).toEqual(['second-step-required']);
+      expect(await storage.get(`bridge:${fake.issuer}:session`)).toBeNull();
+      expect(fake.requests.some((request) => request.path.endsWith('/revoke'))).toBe(true);
+      const calls = tokenCalls(fake).length;
+      await expect(client.token()).rejects.toMatchObject({ kind: 'signed-out' });
+      expect(tokenCalls(fake).length).toBe(calls);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a refused switch to another workspace keeps the session', async () => {
     const { fake } = issuerWithPeople();
     const client = clientOn(fake);

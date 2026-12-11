@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BridgeError } from '../../core/errors.js';
-import { createBridgeServer, isLimitReached, quotaExceededBody, type BridgeServerOptions } from '../../server/index.js';
+import { VERSION } from '../../version.js';
+import { BridgeRefusal, createBridgeServer, isLimitReached, quotaExceededBody, type BridgeServerOptions } from '../../server/index.js';
 import { APP, makeKeyRing, mint, type KeyRing } from '../verifier/fixtures.js';
 import { fakeRevocationList, makeLaneKey, type LaneKey } from '../verifier/revocation-fixtures.js';
 
@@ -109,7 +110,7 @@ describe('server: token checks that honour every revocation lane', () => {
   it('accepts a person\'s token and gives an Actor without roles or privileges', async () => {
     const { server, ring } = await setUp();
     const actor = await server.verify(withBearer(await personToken(ring)));
-    expect(actor).toEqual({ kind: 'person', id: 'usr-alice', personId: 'usr-alice', workspaceId: 'ws-acme', sessionId: 'ses-1', appId: APP, standing: 'active' });
+    expect(actor).toEqual({ kind: 'person', id: 'usr-alice', personId: 'usr-alice', workspaceId: 'ws-acme', sessionId: 'ses-1', appId: APP, standing: 'active', email: 'alice@acme.test' });
     expect(Object.isFrozen(actor)).toBe(true);
     await server.close();
   });
@@ -171,11 +172,18 @@ describe('server: token checks that honour every revocation lane', () => {
   });
 
   it('with strict, refuses when the list is further behind than the tighter limit', async () => {
-    // The lanes' signed checkpoints vouch for a minute ago: fine for reads, too old for a write.
-    const { server, ring } = await setUp({ listNow: () => Date.now() - 60_000 });
+    // The lanes' signed checkpoints vouch for two minutes ago: fine for reads, too old for a write.
+    const { server, ring } = await setUp({ listNow: () => Date.now() - 120_000 });
     const token = await personToken(ring);
     await expect(server.verify(withBearer(token))).resolves.toMatchObject({ id: 'usr-alice' });
     await expect(server.verify(withBearer(token), { strict: true })).rejects.toMatchObject({ kind: 'unavailable', status: 503 });
+    await server.close();
+  });
+
+  it("by default lets a write through on a list up to 90 seconds behind, as Bridge's own Access Layer does", async () => {
+    const { server, ring } = await setUp({ listNow: () => Date.now() - 60_000 });
+    const token = await personToken(ring);
+    await expect(server.verify(withBearer(token), { strict: true })).resolves.toMatchObject({ id: 'usr-alice' });
     await server.close();
   });
 
@@ -362,6 +370,19 @@ describe('server: a workspace that is not active or not paid can only be read', 
   it('refuses a write with 503 when the flag results cannot be fetched', async () => {
     const { server, ring } = await setUp({ flags: 'down' });
     expect(refusal(await server.check(write(await personToken(ring))))).toMatchObject({ kind: 'unavailable', status: 503, code: 'workspace-state-unavailable' });
+    await server.close();
+  });
+
+  it('refuses a write with 503 within the time limit when Bridge takes the flag call and never answers (TBP-1041)', async () => {
+    const stalled = (request: Request) => (request.url.endsWith('/evaluate/flags') ? (new Promise(() => undefined) as unknown as Response) : undefined);
+    const { server, ring } = await setUp({ respond: stalled, timeoutMs: 100 });
+    const token = await personToken(ring);
+    await server.verify(withBearer(token));
+    const started = Date.now();
+    const result = await server.check(write(token));
+    expect(refusal(result)).toMatchObject({ kind: 'unavailable', status: 503, code: 'workspace-state-unavailable' });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    if (!result.ok) expect((result.error.cause as Error).message).toBe('Bridge did not answer within 100 ms.');
     await server.close();
   });
 
@@ -586,14 +607,35 @@ describe('server: gauges, strict limits and quotas', () => {
     await server.close();
   });
 
+  it('stamps a level with when it was counted, and a level counted earlier never replaces one waiting that was counted later', async () => {
+    const { server, ring, requests } = await setUp();
+    const actor = await server.verify(withBearer(await personToken(ring)));
+    const t = (seconds: number) => new Date(Date.UTC(2026, 10, 30, 10, 0, seconds));
+    // A delete counted 1 at :01; a create counted 2 at :02 and was handed over first.
+    server.usage.set(actor, 'tickets', 2, { countedAt: t(2) });
+    server.usage.set(actor, 'tickets', 1, { countedAt: t(1) });
+    // Of two counted at the same moment, the higher waits.
+    server.usage.set(actor, 'storage.gb', 5, { countedAt: t(3) });
+    server.usage.set(actor, 'storage.gb', 4, { countedAt: t(3) });
+    expect(() => server.usage.set(actor, 'tickets', 1, { countedAt: new Date('not a time') })).toThrow(BridgeError);
+    await server.usage.flush();
+    const body = sent(requests, '/v2/billing/usage')[0]!.body as { reports: Record<string, unknown>[] };
+    expect(body.reports.map(({ metric, quantity, time }) => ({ metric, quantity, time }))).toEqual([
+      { metric: 'tickets', quantity: 2, time: t(2).toISOString() },
+      { metric: 'storage.gb', quantity: 5, time: t(3).toISOString() },
+    ]);
+    await server.close();
+  });
+
   it('refuses a level that is not a number of 0 or more, a metric that is not a name, and setting without the app key', async () => {
     const { server, ring } = await setUp();
     const actor = await server.verify(withBearer(await personToken(ring)));
     expect(() => server.usage.set(actor, 'projects', -1)).toThrow(BridgeError);
     expect(() => server.usage.set(actor, 'projects', Number.NaN)).toThrow(BridgeError);
     expect(() => server.usage.set(actor, 'Projects', 1)).toThrow(BridgeError);
+    // Without the app key no token is checked at all: the actor is the keyed server's.
     const keyless = await setUp({ appKey: '' });
-    const keylessActor = await keyless.server.verify(withBearer(await personToken(keyless.ring)));
+    const keylessActor = actor;
     expect(() => keyless.server.usage.set(keylessActor, 'projects', 1)).toThrow(/app key/);
     await server.close();
     await keyless.server.close();
@@ -620,6 +662,74 @@ describe('server: gauges, strict limits and quotas', () => {
     await hold.confirm();
     expect(sent(requests, '/confirm')).toHaveLength(1);
     expect(sent(requests, '/confirm')[0]!.headers.get('bridge-workspace')).toBe('ws-acme');
+    await server.close();
+  });
+
+  it('confirms a gauge\'s hold with the level it is at now, in the same call, so the next hold sees it at once (TBP-989)', async () => {
+    const { server, ring, requests } = await setUp({
+      respond: (request) => {
+        if (request.url === HOLDS) return Response.json({ id: HOLD_ID, metric: 'tickets', limit: 3, used: 1, expiresInSeconds: 120 }, { status: 201 });
+        if (request.url === `${HOLDS}/${HOLD_ID}/confirm`) return Response.json({ confirmed: true, level: 2 });
+        return undefined;
+      },
+    });
+    const actor = await server.verify(withBearer(await personToken(ring)));
+    const hold = await server.usage.hold(actor, 'tickets');
+    await expect(hold.confirm({ level: -1 })).rejects.toMatchObject({ kind: 'invalid' });
+    await expect(hold.confirm({ level: 1.5 })).rejects.toMatchObject({ kind: 'invalid' });
+    expect(sent(requests, '/confirm')).toHaveLength(0);
+    await expect(hold.confirm({ level: 2, countedAt: new Date('2026-11-30T10:00:00.000Z') })).resolves.toEqual({ level: 2 });
+    await expect(hold.confirm({ level: 2 })).resolves.toEqual({ level: 2 });
+    const [confirmed, ...again] = sent(requests, '/confirm');
+    expect(confirmed!.body).toEqual({ level: 2, time: '2026-11-30T10:00:00.000Z' });
+    expect(again).toHaveLength(0);
+    // Nothing waits in the batch: the level went with the confirm.
+    expect(server.usage.pending()).toBe(0);
+    // A Bridge that took no level (a counter, or one from before) answers none: the caller reports the level as before.
+    const plain = await setUp({ respond: (request) => (request.url === HOLDS ? Response.json({ id: HOLD_ID, metric: 'exports', limit: 3, used: 0, expiresInSeconds: 120 }, { status: 201 }) : request.url.endsWith('/confirm') ? Response.json({ confirmed: true }) : undefined) });
+    const plainHold = await plain.server.usage.hold(await plain.server.verify(withBearer(await personToken(plain.ring))), 'exports');
+    await expect(plainHold.confirm()).resolves.toEqual({ level: null });
+    await plain.server.close();
+    await server.close();
+  });
+
+  it('parallel holds against Billing\'s rules: confirmed with their level, never more succeed than the limit allows (TBP-989)', async () => {
+    // Billing's rules (usage.ts): a hold counts the level and the open holds; a confirm lets the hold go and, with a level, sets it.
+    const LIMIT = 3;
+    let level = 0;
+    const open = new Set<string>();
+    let next = 0;
+    const { server, ring } = await setUp({
+      respond: (request, body) => {
+        if (request.url === HOLDS) {
+          if (level + open.size + 1 > LIMIT) return Response.json({ reason: 'limit_reached', metric: 'tickets', limit: LIMIT, used: level + open.size, type: 'urn:bridge:problem:limit-reached', title: 'Payment Required', status: 402 }, { status: 402, headers: { 'content-type': 'application/problem+json' } });
+          const id = String(++next).padStart(24, '0');
+          open.add(id);
+          return Response.json({ id, metric: 'tickets', limit: LIMIT, used: level, expiresInSeconds: 120 }, { status: 201 });
+        }
+        const confirm = /\/usage\/holds\/(\w+)\/confirm$/.exec(request.url);
+        if (confirm !== null) {
+          open.delete(confirm[1]!);
+          const sentLevel = (body as { level?: number } | null)?.level;
+          if (typeof sentLevel === 'number') level = Math.max(level, sentLevel);
+          return Response.json({ confirmed: true, level });
+        }
+        return undefined;
+      },
+    });
+    const actor = await server.verify(withBearer(await personToken(ring)));
+    let made = 0;
+    const createOne = async (): Promise<'made' | 'refused'> => {
+      const hold = await server.usage.hold(actor, 'tickets').catch((error: unknown) => (isLimitReached(error) ? null : Promise.reject(error)));
+      if (hold === null) return 'refused';
+      made += 1;
+      await hold.confirm({ level: made });
+      return 'made';
+    };
+    const first = await Promise.all(Array.from({ length: 6 }, createOne));
+    const after = [await createOne(), await createOne()];
+    expect([...first, ...after].filter((each) => each === 'made')).toHaveLength(LIMIT);
+    expect(made).toBe(LIMIT);
     await server.close();
   });
 
@@ -689,8 +799,11 @@ describe('server: gauges, strict limits and quotas', () => {
   });
 
   it('needs the app key, and a workspace, to hold or read a limit', async () => {
+    // Without the app key no token is checked at all: the actor comes from a server that has one.
+    const keyed = await setUp();
+    const keylessActor = await keyed.server.verify(withBearer(await personToken(keyed.ring)));
+    await keyed.server.close();
     const keyless = await setUp({ appKey: '' });
-    const keylessActor = await keyless.server.verify(withBearer(await personToken(keyless.ring)));
     await expect(keyless.server.usage.hold(keylessActor, 'projects')).rejects.toMatchObject({ kind: 'misconfigured' });
     await expect(keyless.server.usage.quota(keylessActor, 'projects')).rejects.toMatchObject({ kind: 'misconfigured' });
     await keyless.server.close();
@@ -717,6 +830,140 @@ describe('server: gauges, strict limits and quotas', () => {
     expect(read!.headers.get('x-api-key')).toBe('app-key-1');
     expect(read!.headers.get('bridge-workspace')).toBe('ws-acme');
     expect(await server.usage.quota(actor, 'exports.made')).toBeNull();
+    await server.close();
+  });
+});
+
+describe('the packages a server runs, and its revocation list read with the app key (TBP-1048, TBP-1257)', () => {
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('names its packages in Bridge-Client on every request to Bridge with the app key, outermost first, then auth-core; never on a request without a credential', async () => {
+    const { requests, server, ring } = await setUp({ packages: [{ name: 'bridge-nestjs', version: '1.0.0-alpha.11' }, { name: 'auth-core', version: '9.9.9' }] });
+    await server.verify(withBearer(await personToken(ring)));
+    const lanes = requests.filter((each) => each.url.startsWith(`${LIST}/`));
+    expect(lanes.length).toBeGreaterThan(0);
+    for (const each of lanes) expect(each.headers.get('bridge-client')).toBe(`bridge-nestjs/1.0.0-alpha.11 auth-core/${VERSION}`);
+    // The metadata and the key set take no credential: no header, so nothing about them changes.
+    for (const each of requests.filter((request) => request.url.endsWith('/openid-configuration') || request.url === JWKS)) expect(each.headers.get('bridge-client')).toBeNull();
+    // No report of its own any more: the packages come with each request.
+    expect(requests.some((each) => each.url.endsWith('/packages-seen'))).toBe(false);
+    await server.close();
+  });
+
+  it('reads every lane of the revocation list with the app key, never without it', async () => {
+    const { requests, server, ring } = await setUp();
+    await server.verify(withBearer(await personToken(ring)));
+    const lanes = requests.filter((each) => each.url.startsWith(`${LIST}/`));
+    expect(new Set(lanes.map((each) => each.url.split('?')[0]))).toEqual(new Set(LANES.map((lane) => `${LIST}/${lane}`)));
+    for (const each of lanes) expect(each.headers.get('x-api-key')).toBe('app-key-1');
+    await server.close();
+  });
+
+  it('without the app key checks no token at all: every check is refused as misconfigured and no lane is read; flags for visitors and the start still work', async () => {
+    const logged: string[] = [];
+    const { requests, server, ring } = await setUp({ appKey: undefined as unknown as string, log: (message) => logged.push(message) });
+    await server.ready;
+    const answer = await server.check(withBearer(await personToken(ring)));
+    expect(answer.ok).toBe(false);
+    if (!answer.ok) expect(answer.error.code).toBe('misconfigured');
+    await expect(server.verify(withBearer(await personToken(ring)))).rejects.toMatchObject({ code: 'misconfigured' });
+    await settled();
+    expect(requests.some((each) => each.url.startsWith(`${LIST}/`))).toBe(false);
+    expect(logged.filter((each) => each.includes('No app key'))).toHaveLength(1);
+    await server.close();
+  });
+
+  it('never sends the app key to a lane the issuer lists on another origin', async () => {
+    const elsewhere = {
+      issuer: ISSUER,
+      jwks_uri: JWKS,
+      bridge_app: APP,
+      bridge_access_token_audience: AUDIENCE,
+      bridge_revocation_lanes: Object.fromEntries(LANES.map((lane) => [lane, `https://lists.example/${lane}`])),
+      bridge_endpoints: { '2': { sign_in: `${ORIGIN}/v2/identity-access/apps/${APP}/sign-in`, accounts: `${ORIGIN}/v2/accounts`, billing: `${ORIGIN}/v2/billing`, flags: `${ORIGIN}/v2/flags` } },
+    };
+    const { requests, server, ring } = await setUp({ metadata: elsewhere });
+    const answer = await server.check(withBearer(await personToken(ring)));
+    expect(answer.ok).toBe(false);
+    expect(requests.some((each) => each.url.startsWith('https://lists.example/'))).toBe(false);
+    await server.close();
+  });
+});
+describe('server.require (D3) against the real verifier: the person rows of the backend credentials reference (TBP-412)', () => {
+  const refusalOf = (pending: Promise<unknown>) => pending.then(() => null, (error: unknown) => error as BridgeRefusal);
+
+  it('a signed-in person on a gated route: the caller', async () => {
+    const { server, ring } = await setUp();
+    expect(await server.require(withBearer(await personToken(ring)), { featureFlag: 'reports' })).toMatchObject({ kind: 'person', id: 'usr-alice' });
+    await server.close();
+  });
+
+  it('a flag that is off: 403 FEATURE_OFF, the feature-refusal body', async () => {
+    const { server, ring } = await setUp({ flags: [{ key: 'reports', value: false, reason: 'TARGETING_MATCH' }] });
+    const refusal = await refusalOf(server.require(withBearer(await personToken(ring)), { featureFlag: 'reports' }));
+    expect(refusal).toBeInstanceOf(BridgeRefusal);
+    expect(refusal!.status).toBe(403);
+    expect(refusal!.body).toMatchObject({ code: 'FEATURE_OFF', flag: 'reports', message: "Feature flag 'reports' is not enabled" });
+    await server.close();
+  });
+
+  it('no credential: 401 with the message, open route: null', async () => {
+    const { server } = await setUp();
+    const refusal = await refusalOf(server.require({ headers: {} }));
+    expect(refusal!.status).toBe(401);
+    expect(refusal!.body['message']).toContain('needs a credential');
+    expect(refusal!.headers).toEqual({ 'WWW-Authenticate': 'Bearer' });
+    expect(await server.require({ headers: {} }, { public: true })).toBeNull();
+    await server.close();
+  });
+
+  it('a token past its expiry: 401 expired; on an open route it is ignored', async () => {
+    const { server, ring } = await setUp();
+    const expired = await mint(ring.app, { aid: APP, tid: 'ws-acme', sid: 'ses-1', wst: 'active', privileges: [], client_id: APP, auth_time: 1, jti: 'jti-old' }, { issuer: ISSUER, audience: AUDIENCE, subject: 'usr-alice', typ: 'at+jwt', issuedAt: Math.floor(Date.now() / 1000) - 3600, expiresIn: Math.floor(Date.now() / 1000) - 600 });
+    const refusal = await refusalOf(server.require(withBearer(expired)));
+    expect({ status: refusal!.status, code: refusal!.body['code'], message: refusal!.body['message'] }).toEqual({ status: 401, code: 'expired', message: 'The credential is not valid' });
+    expect(await server.require(withBearer(expired), { public: true })).toBeNull();
+    await server.close();
+  });
+
+  it('an ended session: 401 revoked, Access was taken away', async () => {
+    const { server, ring, list } = await setUp({ revocationIntervalMs: 20 });
+    const token = await personToken(ring);
+    await server.verify(withBearer(token));
+    await list.revoke('identity-access', { kind: 'session', id: 'ses-1' });
+    let refusal: BridgeRefusal | null = null;
+    for (let tries = 0; refusal === null && tries < 100; tries += 1) {
+      refusal = await refusalOf(server.require(withBearer(token)));
+      if (refusal === null) await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect({ status: refusal!.status, code: refusal!.body['code'], message: refusal!.body['message'] }).toEqual({ status: 401, code: 'revoked', message: 'Access was taken away' });
+    await server.close();
+  });
+
+  it('a write to a workspace locked for payment: 402 BILLING_GATE_ENGAGED; a read goes through', async () => {
+    const { server, ring } = await setUp({ flags: [ACTIVE, LOCKED, { key: 'reports', value: true, reason: 'STATIC' }] });
+    const token = await personToken(ring);
+    const refusal = await refusalOf(server.require({ ...withBearer(token), method: 'POST' }, { featureFlag: 'reports' }));
+    expect(refusal!.status).toBe(402);
+    expect(refusal!.body).toMatchObject({ code: 'BILLING_GATE_ENGAGED', reason: 'billing_locked', type: 'urn:bridge:problem:billing-locked' });
+    expect(await server.require({ ...withBearer(token), method: 'GET' }, { featureFlag: 'reports' })).toMatchObject({ kind: 'person' });
+    await server.close();
+  });
+
+  it('while Bridge cannot be checked: 503 with Retry-After, never yes', async () => {
+    const { server, ring } = await setUp({ metadataFailures: 1000 });
+    const refusal = await refusalOf(server.require(withBearer(await personToken(ring))));
+    expect(refusal!.status).toBe(503);
+    expect(refusal!.headers['Retry-After']).toBe('5');
+    expect((await refusal!.response().json()).message).toContain('cannot be checked right now');
+    await server.close();
+  });
+
+  it('a person on a route for keys only: 401, a key is needed', async () => {
+    const { server, ring } = await setUp();
+    const refusal = await refusalOf(server.require(withBearer(await personToken(ring)), { accept: 'api_token', featureFlag: 'reports' }));
+    expect(refusal!.status).toBe(401);
+    expect(refusal!.body['message']).toContain('needs a key');
     await server.close();
   });
 });

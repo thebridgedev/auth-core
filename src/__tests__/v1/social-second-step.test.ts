@@ -28,6 +28,16 @@ describe('social sign-in', () => {
     expect(challengeOf(exchange.code_verifier)).toBe((start.body as { code_challenge: string }).code_challenge);
   });
 
+  it('a sign-up names the screen\'s language, so the new User keeps it and its emails come in it; a sign-in names none', async () => {
+    const { fake } = issuerWithPeople({ social: ['google'] });
+    const client = clientOn(fake, { language: 'da' });
+    const starts = () => fake.requests.filter((request) => request.path.endsWith('/social/start'));
+    await client.social.start('google', { returnPage: PAGE, intent: 'sign-up' });
+    expect(starts().at(-1)!.body).toMatchObject({ intent: 'sign-up', language: 'da' });
+    await client.social.start('google', { returnPage: PAGE });
+    expect(starts().at(-1)!.body).not.toHaveProperty('language');
+  });
+
   it('signs up an address with no account only when asked to sign up; a provider\'s unverified address or a cancel is an error', async () => {
     const { fake } = issuerWithPeople({ social: ['google'] });
     const client = clientOn(fake);
@@ -62,6 +72,21 @@ describe('social sign-in', () => {
     const again = await client.social.start('facebook', { returnPage: PAGE, intent: 'sign-up' });
     await expect(client.social.finish(readSocialReturn(fake.socialReturn(again, { email: 'alice@acme.test', unconfirmed: true }))!)).resolves.toEqual({ done: false, next: 'verify_email', email: 'alice@acme.test' });
     expect(fake.lastLink('alice@acme.test', 'verify-sign-up')).toBeNull();
+  });
+
+  it('on an app set to codes, a provider that does not confirm the address (Microsoft) answers the code step: the emailed code, typed on this device, finishes the sign-up', async () => {
+    const { fake } = issuerWithPeople({ social: ['azure'], emailConfirmation: 'code' });
+    const storage = memoryStorage();
+    const client = clientOn(fake, { storage });
+    const url = await client.social.start('azure', { returnPage: PAGE, intent: 'sign-up' });
+    const step = await client.social.finish(readSocialReturn(fake.socialReturn(url, { email: 'paul@outlook.test', unconfirmed: true }))!);
+    expect(step).toMatchObject({ done: false, next: 'verify_code', email: 'paul@outlook.test' });
+    if (step.done || step.next !== 'verify_code') throw new Error('the code step');
+    expect(fake.lastLink('paul@outlook.test', 'verify-sign-up')).toBeNull();
+    const code = fake.lastCode('paul@outlook.test')!;
+    // The code, typed on the device that started, makes the account and signs in.
+    await expect(step.verify(code)).resolves.toMatchObject({ done: true });
+    expect(client.session.get()).toMatchObject({ status: 'signed-in', user: { email: 'paul@outlook.test' } });
   });
 
   it('takes the provider\'s answer from the address and clears it, and only a social one', () => {

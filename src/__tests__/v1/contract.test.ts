@@ -55,12 +55,12 @@ describe('contract: the SDK calls only what Bridge promises at version 2', () =>
   });
 
   it('every route before sign-in is public, and every signed-in route takes a person', () => {
-    const beforeSignIn = ['signIn', 'token', 'revoke', 'introspect', 'jwks', 'signInOptions', 'signInRequest', 'signUp', 'signUpVerify', 'passwordForgot', 'passwordSet', 'magicLink', 'magicLinkVerify', 'passkeySignInOptions', 'passkeySignIn', 'passkeySetupLink', 'passkeySetupOptions', 'passkeySetup', 'invitePreview', 'socialStart', 'socialFinish', 'secondStep', 'secondStepSetup', 'secondStepResend', 'secondStepReset', 'flagsVisitorEvaluate', 'liveVisitorChannels', 'liveVisitorHistory', 'liveConnection'];
+    const beforeSignIn = ['signIn', 'signUpFields', 'passwordLeakRange', 'token', 'revoke', 'introspect', 'jwks', 'signInOptions', 'signInRequest', 'signUp', 'signUpVerify', 'passwordForgot', 'passwordSet', 'magicLink', 'magicLinkVerify', 'passkeySignInOptions', 'passkeySignIn', 'passkeySetupLink', 'passkeySetupOptions', 'passkeySetup', 'invitePreview', 'linksPreview', 'socialStart', 'socialFinish', 'companyLoginStart', 'companyLoginFinish', 'emailCode', 'emailCodeVerify', 'emailCodeResend', 'signUpCode', 'signUpPasskeyOptions', 'signUpPasskey', 'signUpResend', 'passwordForgotVerify', 'passwordForgotResend', 'secondStep', 'secondStepSetup', 'secondStepResend', 'secondStepReset', 'secondStepMethod', 'flagsVisitorEvaluate', 'liveVisitorChannels', 'liveVisitorHistory', 'liveConnection', 'approvalSignIn', 'deviceAuthorization', 'deviceRequest', 'passkeyFiles'];
     for (const { name, key } of routes) {
       const endpoint = promised.get(key);
       if (endpoint === undefined) continue;
       if (beforeSignIn.includes(name)) expect(endpoint.public, name).toBe(true);
-      else if (['usageReport', 'usageHold', 'usageHoldConfirm', 'usageHoldGiveBack'].includes(name)) expect(endpoint.callers).toContain('app_key');
+      else if (['usageReport', 'usageHold', 'usageHoldConfirm', 'usageHoldGiveBack', 'flagsReport', 'approvalRequest', 'approvalPoll', 'approvalRedeem', 'liveServerTicket'].includes(name)) expect(endpoint.callers).toContain('app_key');
       else expect(endpoint.callers, name).toContain('person');
     }
   });
@@ -90,6 +90,7 @@ describe('contract: every field the SDK sends is one Bridge accepts', () => {
     const invite = await client.team.invites.create({ email: 'new@acme.test', role: 'MEMBER' });
     await client.team.invites.revoke(invite.id);
     await client.team.roles.list({ assignable: true });
+    await client.activity.list({ limit: 10, search: 'accounts.' });
     const change = await client.billing.choosePlan({ plan: 'pro', currency: 'eur', interval: 'month' });
     if (change.status === 'payment_required') await client.billing.confirmCheckout(change.checkout.session);
     await client.billing.portal();
@@ -147,5 +148,9 @@ describe('contract: every field the SDK sends is one Bridge accepts', () => {
 
   it("usage reports go in the one field Bridge's usage endpoint takes", () => {
     expect(promised.get('POST /v2/billing/usage')?.fields).toEqual(['reports']);
+  });
+
+  it("a hold's confirm sends a gauge's level in the fields Bridge's confirm takes", () => {
+    expect(promised.get('POST /v2/billing/usage/holds/{holdId}/confirm')?.fields).toEqual(['level', 'time']);
   });
 });

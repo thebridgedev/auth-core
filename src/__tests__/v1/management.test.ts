@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { BridgeError } from '../../core/errors.js';
-import { createBridgeManagement, type ManagementOptions } from '../../server/index.js';
+import { bridgeClientFetch, createBridgeManagement, type ManagementOptions } from '../../server/index.js';
+import { VERSION } from '../../version.js';
 
 /**
  * The management client against a fake Bridge: it speaks Bridge's version 2 API with the app key, keeps 0.8's names,
@@ -65,6 +66,45 @@ describe('management client: the app key, and where it goes', () => {
     expect(last(seen).headers.get('authorization')).toBeNull();
     expect(last(seen).url.href).not.toContain(KEY);
     expect(JSON.stringify(last(seen).body ?? null)).not.toContain(KEY);
+  });
+
+  it('names its packages, then auth-core, in Bridge-Client on every call to the issuer\'s origin (TBP-1288)', async () => {
+    const named = setUp(() => undefined, { packages: [{ name: 'bridge-nestjs', version: '1.0.0-alpha.12' }] });
+    await named.mgmt.workspaces.list();
+    await named.mgmt.flags.list();
+    for (const call of named.seen) expect(call.headers.get('bridge-client')).toBe(`bridge-nestjs/1.0.0-alpha.12 auth-core/${VERSION}`);
+    const plain = setUp();
+    await plain.mgmt.workspaces.list();
+    expect(last(plain.seen).headers.get('bridge-client')).toBe(`auth-core/${VERSION}`);
+  });
+
+  it('never sends Bridge-Client to another origin the metadata lists, though the key goes there as before', async () => {
+    const { mgmt, seen } = setUp(
+      () => undefined,
+      { packages: [{ name: 'bridge-nestjs', version: '1.0.0-alpha.12' }] },
+      { accounts: `${ORIGIN}/v2/accounts`, flags: 'https://elsewhere.test/v2/flags' },
+    );
+    await mgmt.flags.list();
+    expect(last(seen).url.origin).toBe('https://elsewhere.test');
+    expect(last(seen).headers.get('bridge-client')).toBeNull();
+    await mgmt.workspaces.list();
+    expect(last(seen).headers.get('bridge-client')).toBe(`bridge-nestjs/1.0.0-alpha.12 auth-core/${VERSION}`);
+  });
+
+  it('names its packages with the server createBridgeServer made, too', async () => {
+    const seen: Headers[] = [];
+    const mgmt = createBridgeManagement({
+      server: { ready: Promise.resolve(), metadata: () => ({ issuer: ISSUER, appId: 'app-1', audience: null, endpoints: { accounts: `${ORIGIN}/v2/accounts` }, revocationLanes: {}, derived: false }) as never },
+      appKey: KEY,
+      packages: [{ name: 'bridge-nestjs', version: '1.0.0-alpha.12' }],
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        seen.push(new Request(input, init).headers);
+        return Response.json({});
+      }) as typeof fetch,
+    });
+    await mgmt.workspaces.list();
+    expect(seen[0]?.get('bridge-client')).toBe(`bridge-nestjs/1.0.0-alpha.12 auth-core/${VERSION}`);
+    expect(seen[0]?.get('x-api-key')).toBe(KEY);
   });
 
   it('needs the key, and an issuer or a server', () => {
@@ -351,5 +391,26 @@ describe('management client: every route it calls is one Bridge promises to the 
       }
     }
     expect([...new Set(missing)]).toEqual([]);
+  });
+});
+
+describe('bridgeClientFetch: Bridge-Client for a package\'s own calls (TBP-1288)', () => {
+  it('names the packages, then auth-core, only to the issuer\'s origin and only beside a credential', async () => {
+    const seen: { url: string; client: string | null }[] = [];
+    const fetchFn = bridgeClientFetch({
+      issuer: ISSUER,
+      packages: [{ name: 'bridge-nestjs', version: '1.0.0-alpha.12' }],
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        seen.push({ url: request.url, client: request.headers.get('bridge-client') });
+        return Response.json({});
+      }) as typeof fetch,
+    });
+    await fetchFn(`${ORIGIN}/v2/accounts/workspaces`, { headers: { 'x-api-key': KEY } });
+    await fetchFn(`${ORIGIN}/v2/accounts/workspace`, { headers: { authorization: 'Bearer t' } });
+    await fetchFn(`${ORIGIN}/v2/flags/apps/app-1/ofrep/v1/evaluate/flags`, { method: 'POST' });
+    await fetchFn('https://elsewhere.test/v2/accounts/workspaces', { headers: { 'x-api-key': KEY } });
+    await fetchFn(`${ORIGIN}/v2/accounts/workspaces`, { headers: { 'x-api-key': KEY, 'Bridge-Client': 'mine/1' } });
+    expect(seen.map((each) => each.client)).toEqual([`bridge-nestjs/1.0.0-alpha.12 auth-core/${VERSION}`, `bridge-nestjs/1.0.0-alpha.12 auth-core/${VERSION}`, null, null, 'mine/1']);
   });
 });

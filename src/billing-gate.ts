@@ -117,6 +117,10 @@ export class BillingGate {
   private facts: BillingGateFacts | null = null;
   private counter = 0;
   private shown = '';
+  /** The read on its way: the counter it was made under and for whom. Null when none is. */
+  private reading: { readonly counter: number; readonly context: string } | null = null;
+  /** Whom the facts held were read for, since the last reset or caught lock. Null when they were not read since. */
+  private readFor: string | null = null;
   private readonly listeners = new Set<GateListener>();
 
   constructor(private readonly deps: BillingGateDeps) {}
@@ -147,6 +151,7 @@ export class BillingGate {
     if (this.contextNow() === null) return;
     // A read already on its way began before the refusal: its answer is older and must not unlock what was just locked.
     this.counter += 1;
+    this.readFor = null;
     this.facts = { locked: true, access: 'blocked', status: status ?? this.facts?.status ?? 'past_due', cancelAtPeriodEnd: this.facts?.cancelAtPeriodEnd ?? false, trialEnd: this.facts?.trialEnd ?? null };
     this.announce();
   }
@@ -170,10 +175,13 @@ export class BillingGate {
     const context = this.contextNow();
     if (context === null) return;
     const mine = ++this.counter;
+    const reading = { counter: mine, context };
+    this.reading = reading;
     try {
       const facts = await this.deps.state();
       if (mine !== this.counter || context !== this.contextNow()) return;
       this.facts = facts;
+      this.readFor = context;
       this.announce();
     } catch (error) {
       if (mine !== this.counter) return;
@@ -181,13 +189,29 @@ export class BillingGate {
       if (isBridgeError(error, 'signed-out') && this.deps.session.state.get().status !== 'signed-in') return;
       if (isBridgeError(error, 'forbidden')) return;
       this.deps.onError(error);
+    } finally {
+      if (this.reading === reading) this.reading = null;
     }
+  }
+
+  /**
+   * Reads the gate, unless it was read for the same person and workspace since they last changed, or such a read is on
+   * its way: that answer is as new. A page that opens signed in reads it when the restore signs the person in, and the
+   * start would otherwise read it a second time. A read that failed is made again.
+   */
+  refreshUnlessRead(): Promise<void> {
+    const context = this.contextNow();
+    const reading = this.reading;
+    if (context !== null && this.readFor === context) return Promise.resolve();
+    if (reading !== null && reading.counter === this.counter && reading.context === context) return Promise.resolve();
+    return this.refresh();
   }
 
   /** Drops what is held, for another person or workspace, and reads again once someone is signed in. */
   reset(): void {
     this.counter += 1;
     this.facts = null;
+    this.readFor = null;
     this.announce();
     if (this.contextNow() !== null) void this.refresh();
   }

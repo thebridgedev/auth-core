@@ -36,6 +36,8 @@ export interface Messages {
   'field.firstName': string;
   'field.lastName': string;
   'field.phoneNumber': string;
+  /** on an app whose people sign in with a username, and on its sign-up form. */
+  'field.username': string;
   'placeholder.email': string;
   'placeholder.password': string;
   'placeholder.newPassword': string;
@@ -88,6 +90,7 @@ export interface Messages {
   'signup.loginPrompt': string;
   'signup.loginLink': string;
   'signup.error.create': string;
+  'signup.error.usernameTaken': string;
 
   // Workspace selection
   /**
@@ -143,6 +146,7 @@ export const en: Messages = {
   'field.firstName': 'First name',
   'field.lastName': 'Last name',
   'field.phoneNumber': 'Phone number',
+  'field.username': 'Username',
   'placeholder.email': 'you@example.com',
   'placeholder.password': 'Enter your password',
   'placeholder.newPassword': 'At least 8 characters',
@@ -192,6 +196,7 @@ export const en: Messages = {
   'signup.loginPrompt': 'Already have an account?',
   'signup.loginLink': 'Log in',
   'signup.error.create': 'Failed to create account.',
+  'signup.error.usernameTaken': 'That username is taken.',
 
   'workspace.chooseHeading': 'Choose a workspace',
   'workspace.error.select': 'Failed to select workspace.',
@@ -247,6 +252,7 @@ export const sv: Messages = {
   'field.firstName': 'Förnamn',
   'field.lastName': 'Efternamn',
   'field.phoneNumber': 'Telefonnummer',
+  'field.username': 'Användarnamn',
   'placeholder.email': 'du@exempel.se',
   'placeholder.password': 'Ange ditt lösenord',
   'placeholder.newPassword': 'Minst 8 tecken',
@@ -295,6 +301,7 @@ export const sv: Messages = {
   'signup.loginPrompt': 'Har du redan ett konto?',
   'signup.loginLink': 'Logga in',
   'signup.error.create': 'Det gick inte att skapa kontot.',
+  'signup.error.usernameTaken': 'Det användarnamnet är upptaget.',
 
   'workspace.chooseHeading': 'Välj arbetsyta',
   'workspace.error.select': 'Det gick inte att välja arbetsyta.',
@@ -329,6 +336,7 @@ export const da: Messages = {
   'field.firstName': 'Fornavn',
   'field.lastName': 'Efternavn',
   'field.phoneNumber': 'Telefonnummer',
+  'field.username': 'Brugernavn',
   'placeholder.email': 'du@eksempel.dk',
   'placeholder.password': 'Indtast din adgangskode',
   'placeholder.newPassword': 'Mindst 8 tegn',
@@ -377,11 +385,12 @@ export const da: Messages = {
   'signup.loginPrompt': 'Har du allerede en konto?',
   'signup.loginLink': 'Log ind',
   'signup.error.create': 'Kontoen kunne ikke oprettes.',
+  'signup.error.usernameTaken': 'Det brugernavn er optaget.',
 
   'workspace.chooseHeading': 'Vælg et arbejdsområde',
   'workspace.error.select': 'Arbejdsområdet kunne ikke vælges.',
   'workspace.error.load': 'Dine arbejdsområder kunne ikke hentes.',
-  'workspace.error.switch': 'Der kunne ikke skiftes arbejdsområde.',
+  'workspace.error.switch': 'Arbejdsområdet kunne ikke skiftes.',
 
 
   'verify.finishing': 'Afslutter tilmeldingen…',
@@ -411,6 +420,7 @@ export const nb: Messages = {
   'field.firstName': 'Fornavn',
   'field.lastName': 'Etternavn',
   'field.phoneNumber': 'Telefonnummer',
+  'field.username': 'Brukernavn',
   'placeholder.email': 'du@eksempel.no',
   'placeholder.password': 'Skriv inn passordet ditt',
   'placeholder.newPassword': 'Minst 8 tegn',
@@ -442,11 +452,11 @@ export const nb: Messages = {
   'forgot.headingSet': 'Velg nytt passord',
   'forgot.description':
     'Skriv inn e-postadressen din, så sender vi deg en lenke for å tilbakestille passordet.',
-  'forgot.submit': 'Send lenke',
+  'forgot.submit': 'Send tilbakestillingslenke',
   'forgot.setSubmit': 'Velg et passord',
   'forgot.emailSent': 'Sjekk e-posten din for en lenke til å tilbakestille passordet.',
   'forgot.successHeading': 'Passordet er lagret',
-  'forgot.error.send': 'Lenken kunne ikke sendes.',
+  'forgot.error.send': 'Tilbakestillingslenken kunne ikke sendes.',
   'forgot.error.update': 'Passordet kunne ikke oppdateres.',
   'forgot.error.mismatch': 'Passordene er ikke like.',
   'forgot.error.tooShort': 'Passordet må være på minst 8 tegn.',
@@ -459,6 +469,7 @@ export const nb: Messages = {
   'signup.loginPrompt': 'Har du allerede en konto?',
   'signup.loginLink': 'Logg inn',
   'signup.error.create': 'Kontoen kunne ikke opprettes.',
+  'signup.error.usernameTaken': 'Det brukernavnet er opptatt.',
 
   'workspace.chooseHeading': 'Velg et arbeidsområde',
   'workspace.error.select': 'Arbeidsområdet kunne ikke velges.',
@@ -493,6 +504,7 @@ export const nl: Messages = {
   'field.firstName': 'Voornaam',
   'field.lastName': 'Achternaam',
   'field.phoneNumber': 'Telefoonnummer',
+  'field.username': 'Gebruikersnaam',
   'placeholder.email': 'jij@voorbeeld.nl',
   'placeholder.password': 'Voer je wachtwoord in',
   'placeholder.newPassword': 'Minimaal 8 tekens',
@@ -541,6 +553,7 @@ export const nl: Messages = {
   'signup.loginPrompt': 'Heb je al een account?',
   'signup.loginLink': 'Inloggen',
   'signup.error.create': 'Het account kon niet worden aangemaakt.',
+  'signup.error.usernameTaken': 'Die gebruikersnaam is al in gebruik.',
 
   'workspace.chooseHeading': 'Kies een workspace',
   'workspace.error.select': 'De workspace kon niet worden geselecteerd.',
@@ -575,6 +588,7 @@ export const de: Messages = {
   'field.firstName': 'Vorname',
   'field.lastName': 'Nachname',
   'field.phoneNumber': 'Telefonnummer',
+  'field.username': 'Benutzername',
   'placeholder.email': 'du@beispiel.de',
   'placeholder.password': 'Passwort eingeben',
   'placeholder.newPassword': 'Mindestens 8 Zeichen',
@@ -623,6 +637,7 @@ export const de: Messages = {
   'signup.loginPrompt': 'Du hast schon ein Konto?',
   'signup.loginLink': 'Anmelden',
   'signup.error.create': 'Das Konto konnte nicht erstellt werden.',
+  'signup.error.usernameTaken': 'Dieser Benutzername ist bereits vergeben.',
 
   'workspace.chooseHeading': 'Workspace auswählen',
   'workspace.error.select': 'Der Workspace konnte nicht ausgewählt werden.',
@@ -657,6 +672,7 @@ export const fi: Messages = {
   'field.firstName': 'Etunimi',
   'field.lastName': 'Sukunimi',
   'field.phoneNumber': 'Puhelinnumero',
+  'field.username': 'Käyttäjänimi',
   'placeholder.email': 'sina@esimerkki.fi',
   'placeholder.password': 'Kirjoita salasanasi',
   'placeholder.newPassword': 'Vähintään 8 merkkiä',
@@ -684,15 +700,15 @@ export const fi: Messages = {
   'login.error.invalidCredentials': 'Virheellinen sähköpostiosoite tai salasana.',
   'error.originNotAllowed': 'Tämän sivun osoite, {origin}, ei ole yksi sovelluksen rekisteröidyistä osoitteista Bridgessä.',
 
-  'forgot.headingRequest': 'Palauta salasanasi',
+  'forgot.headingRequest': 'Nollaa salasanasi',
   'forgot.headingSet': 'Aseta uusi salasana',
   'forgot.description':
-    'Kirjoita sähköpostiosoitteesi, niin lähetämme linkin salasanan palauttamiseen.',
-  'forgot.submit': 'Lähetä linkki',
+    'Kirjoita sähköpostiosoitteesi, niin lähetämme linkin salasanan nollaamiseen.',
+  'forgot.submit': 'Lähetä nollauslinkki',
   'forgot.setSubmit': 'Aseta salasana',
-  'forgot.emailSent': 'Tarkista sähköpostisi — lähetimme linkin salasanan palauttamiseen.',
+  'forgot.emailSent': 'Tarkista sähköpostisi — lähetimme linkin salasanan nollaamiseen.',
   'forgot.successHeading': 'Salasana tallennettu',
-  'forgot.error.send': 'Linkin lähettäminen ei onnistunut.',
+  'forgot.error.send': 'Nollauslinkin lähettäminen ei onnistunut.',
   'forgot.error.update': 'Salasanan päivittäminen ei onnistunut.',
   'forgot.error.mismatch': 'Salasanat eivät täsmää.',
   'forgot.error.tooShort': 'Salasanan pitää olla vähintään 8 merkkiä pitkä.',
@@ -705,6 +721,7 @@ export const fi: Messages = {
   'signup.loginPrompt': 'Onko sinulla jo tili?',
   'signup.loginLink': 'Kirjaudu sisään',
   'signup.error.create': 'Tilin luominen ei onnistunut.',
+  'signup.error.usernameTaken': 'Käyttäjänimi on jo käytössä.',
 
   'workspace.chooseHeading': 'Valitse työtila',
   'workspace.error.select': 'Työtilan valitseminen ei onnistunut.',
@@ -715,14 +732,14 @@ export const fi: Messages = {
   'verify.finishing': 'Viimeistellään rekisteröitymistä…',
   'verify.error.wrongDevice': 'Linkki toimii vain selaimessa, jossa rekisteröidyit. Avaa se siellä tai rekisteröidy uudelleen tässä.',
   'link.error.invalid': 'Linkki ei ole enää voimassa. Pyydä uusi.',
-  'login.error.flowExpired': 'Se kesti liian kauan. Kirjaudu sisään uudelleen.',
+  'login.error.flowExpired': 'Kirjautuminen kesti liian kauan. Kirjaudu sisään uudelleen.',
   'login.error.unsupportedStep': 'Tämä työtila vaatii kirjautumisvaiheen, jota sovellus ei vielä tarjoa.',
   'error.unavailable': 'Tämä ei ole juuri nyt käytettävissä. Yritä hetken päästä uudelleen.',
   'error.network': 'Yhteyttä ei saatu. Tarkista yhteys ja yritä uudelleen.',
   'error.rateLimited': 'Liian monta yritystä. Odota hetki ja yritä uudelleen.',
   'login.error.tooManyAttempts': 'Liian monta yritystä. Yritä uudelleen {minutes} minuutin kuluttua.',
   'login.error.tooManyAttemptsOneMinute': 'Liian monta yritystä. Yritä uudelleen 1 minuutin kuluttua.',
-  'login.error.accountLocked': 'Liian monta yritystä. Tili on lukittu. Vaihda salasana kirjautuaksesi uudelleen.',
+  'login.error.accountLocked': 'Liian monta yritystä. Tili on lukittu. Nollaa salasanasi kirjautuaksesi uudelleen.',
   'handoff.heading': 'Kirjaudu sovellukseen {program}',
   'handoff.done': 'Olet kirjautunut sisään. Voit sulkea välilehden ja palata sovellukseen {program}.',
   'action.signOut': 'Kirjaudu ulos',
@@ -739,6 +756,7 @@ export const fr: Messages = {
   'field.firstName': 'Prénom',
   'field.lastName': 'Nom',
   'field.phoneNumber': 'Numéro de téléphone',
+  'field.username': 'Nom d’utilisateur',
   'placeholder.email': 'toi@exemple.fr',
   'placeholder.password': 'Saisis ton mot de passe',
   'placeholder.newPassword': '8 caractères minimum',
@@ -787,6 +805,7 @@ export const fr: Messages = {
   'signup.loginPrompt': 'Tu as déjà un compte ?',
   'signup.loginLink': 'Se connecter',
   'signup.error.create': 'Le compte n’a pas pu être créé.',
+  'signup.error.usernameTaken': 'Ce nom d’utilisateur est déjà pris.',
 
   'workspace.chooseHeading': 'Choisis un espace de travail',
   'workspace.error.select': 'L’espace de travail n’a pas pu être sélectionné.',
@@ -821,6 +840,7 @@ export const es: Messages = {
   'field.firstName': 'Nombre',
   'field.lastName': 'Apellidos',
   'field.phoneNumber': 'Número de teléfono',
+  'field.username': 'Nombre de usuario',
   'placeholder.email': 'tu@ejemplo.es',
   'placeholder.password': 'Escribe tu contraseña',
   'placeholder.newPassword': 'Mínimo 8 caracteres',
@@ -869,6 +889,7 @@ export const es: Messages = {
   'signup.loginPrompt': '¿Ya tienes cuenta?',
   'signup.loginLink': 'Iniciar sesión',
   'signup.error.create': 'No se ha podido crear la cuenta.',
+  'signup.error.usernameTaken': 'Ese nombre de usuario ya está en uso.',
 
   'workspace.chooseHeading': 'Elige un espacio de trabajo',
   'workspace.error.select': 'No se ha podido seleccionar el espacio de trabajo.',
@@ -903,6 +924,7 @@ export const it: Messages = {
   'field.firstName': 'Nome',
   'field.lastName': 'Cognome',
   'field.phoneNumber': 'Numero di telefono',
+  'field.username': 'Nome utente',
   'placeholder.email': 'tu@esempio.it',
   'placeholder.password': 'Inserisci la tua password',
   'placeholder.newPassword': 'Almeno 8 caratteri',
@@ -951,6 +973,7 @@ export const it: Messages = {
   'signup.loginPrompt': 'Hai già un account?',
   'signup.loginLink': 'Accedi',
   'signup.error.create': 'Non è stato possibile creare l’account.',
+  'signup.error.usernameTaken': 'Questo nome utente è già in uso.',
 
   'workspace.chooseHeading': 'Scegli uno spazio di lavoro',
   'workspace.error.select': 'Non è stato possibile selezionare lo spazio di lavoro.',
@@ -985,6 +1008,7 @@ export const pt: Messages = {
   'field.firstName': 'Nome próprio',
   'field.lastName': 'Apelido',
   'field.phoneNumber': 'Número de telefone',
+  'field.username': 'Nome de utilizador',
   'placeholder.email': 'tu@exemplo.pt',
   'placeholder.password': 'Introduz a tua palavra-passe',
   'placeholder.newPassword': 'Pelo menos 8 caracteres',
@@ -1033,6 +1057,7 @@ export const pt: Messages = {
   'signup.loginPrompt': 'Já tens conta?',
   'signup.loginLink': 'Iniciar sessão',
   'signup.error.create': 'Não foi possível criar a conta.',
+  'signup.error.usernameTaken': 'Esse nome de utilizador já está em uso.',
 
   'workspace.chooseHeading': 'Escolhe um espaço de trabalho',
   'workspace.error.select': 'Não foi possível selecionar o espaço de trabalho.',
@@ -1067,6 +1092,7 @@ export const pl: Messages = {
   'field.firstName': 'Imię',
   'field.lastName': 'Nazwisko',
   'field.phoneNumber': 'Numer telefonu',
+  'field.username': 'Nazwa użytkownika',
   'placeholder.email': 'ty@przyklad.pl',
   'placeholder.password': 'Wpisz swoje hasło',
   'placeholder.newPassword': 'Co najmniej 8 znaków',
@@ -1098,11 +1124,11 @@ export const pl: Messages = {
   'forgot.headingSet': 'Ustaw nowe hasło',
   'forgot.description':
     'Podaj swój e-mail, a wyślemy Ci link do zresetowania hasła.',
-  'forgot.submit': 'Wyślij link',
+  'forgot.submit': 'Wyślij link resetujący',
   'forgot.setSubmit': 'Ustaw hasło',
   'forgot.emailSent': 'Sprawdź skrzynkę — wysłaliśmy link do zresetowania hasła.',
   'forgot.successHeading': 'Hasło zapisane',
-  'forgot.error.send': 'Nie udało się wysłać linku.',
+  'forgot.error.send': 'Nie udało się wysłać linku do resetowania hasła.',
   'forgot.error.update': 'Nie udało się zaktualizować hasła.',
   'forgot.error.mismatch': 'Hasła nie są takie same.',
   'forgot.error.tooShort': 'Hasło musi mieć co najmniej 8 znaków.',
@@ -1115,6 +1141,7 @@ export const pl: Messages = {
   'signup.loginPrompt': 'Masz już konto?',
   'signup.loginLink': 'Zaloguj się',
   'signup.error.create': 'Nie udało się założyć konta.',
+  'signup.error.usernameTaken': 'Ta nazwa użytkownika jest już zajęta.',
 
   'workspace.chooseHeading': 'Wybierz przestrzeń roboczą',
   'workspace.error.select': 'Nie udało się wybrać przestrzeni roboczej.',
@@ -1123,7 +1150,7 @@ export const pl: Messages = {
 
 
   'verify.finishing': 'Kończenie rejestracji…',
-  'verify.error.wrongDevice': 'Ten link działa tylko w przeglądarce, w której się rejestrowałeś. Otwórz go tam albo zarejestruj się ponownie tutaj.',
+  'verify.error.wrongDevice': 'Ten link działa tylko w przeglądarce, w której rozpoczęto rejestrację. Otwórz go tam albo zarejestruj się ponownie tutaj.',
   'link.error.invalid': 'Ten link nie jest już ważny. Poproś o nowy.',
   'login.error.flowExpired': 'Trwało to zbyt długo. Zaloguj się ponownie.',
   'login.error.unsupportedStep': 'Ta przestrzeń robocza wymaga kroku logowania, którego ta aplikacja jeszcze nie oferuje.',
@@ -1134,7 +1161,7 @@ export const pl: Messages = {
   'login.error.tooManyAttemptsOneMinute': 'Zbyt wiele prób. Spróbuj ponownie za minutę.',
   'login.error.accountLocked': 'Zbyt wiele prób. To konto jest zablokowane. Zresetuj hasło, aby zalogować się ponownie.',
   'handoff.heading': 'Zaloguj się do {program}',
-  'handoff.done': 'Jesteś zalogowany. Możesz zamknąć tę kartę i wrócić do {program}.',
+  'handoff.done': 'Zalogowano. Możesz zamknąć tę kartę i wrócić do {program}.',
   'action.signOut': 'Wyloguj się',
   'invite.heading': 'Dołącz do {workspace}',
   'invite.accept': 'Przyjmij zaproszenie',

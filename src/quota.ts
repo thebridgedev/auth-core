@@ -19,7 +19,7 @@ export interface QuotaSnapshot {
   /** `membership`: a gauge Bridge counts from the workspace's members (seats). */
   readonly source?: 'membership';
   readonly warningLevel: null | 'approaching' | 'critical';
-  /** The metric's name; a screen may show its own wording instead. */
+  /** The metric's name as the developer set it in Bridge (`bridge metric set <key> --name`), else its key; a screen may show its own wording instead. */
   readonly label: string;
   /** A metered limit's price per unit, in whole currency units. */
   readonly unitAmount?: number;
@@ -33,6 +33,8 @@ export interface QuotaSnapshot {
 /** What Bridge answers when asked for a metric's quota. */
 export interface QuotaRead {
   readonly metric: string;
+  /** The metric's name in Bridge's catalog, when the developer gave it one. */
+  readonly name?: string;
   readonly used: number;
   readonly limit: number;
   readonly remaining: number;
@@ -60,7 +62,7 @@ export function snapshotOf(metric: string, read: QuotaRead | null | undefined): 
     kind: read.kind === 'gauge' ? 'gauge' : 'counter',
     ...(read.source === 'membership' ? { source: 'membership' as const } : {}),
     warningLevel: read.warningLevel ?? null,
-    label: metric,
+    label: typeof read.name === 'string' && read.name.trim() !== '' ? read.name : metric,
     ...(read.unitAmount === undefined ? {} : { unitAmount: read.unitAmount }),
     ...(read.currency === undefined ? {} : { currency: read.currency }),
     ...(read.overageEstimate === undefined ? {} : { overageEstimate: read.overageEstimate }),

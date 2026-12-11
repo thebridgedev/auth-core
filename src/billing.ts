@@ -27,12 +27,144 @@ export interface Plan {
   readonly description: string | null;
   readonly archived: boolean;
   readonly prices: readonly Price[];
-  readonly features: readonly string[] | Readonly<Record<string, unknown>>;
+  /**
+   * The features the plan includes. Bridge answers each as `{ key, name }`: the key a flag's rule names, the name for
+   * a pricing card. A plain key or a map are older shapes, still allowed here.
+   */
+  readonly features:
+    | readonly { readonly key: string; readonly name: string }[]
+    | readonly string[]
+    | Readonly<Record<string, unknown>>;
   readonly limits: Readonly<Record<string, number | null>>;
   readonly trial: unknown;
   readonly free: boolean;
   readonly [field: string]: unknown;
 }
+
+/**
+ * An add-on on offer: bought next to a plan, it adds features and to limits. `limits` say how much one unit adds to each
+ * metric; a price with `usage` charges each unit of a metric beyond what it includes.
+ */
+export interface Addon {
+  readonly key: string;
+  readonly name: string;
+  readonly description: string;
+  readonly prices: readonly Price[];
+  readonly features: readonly { readonly key: string; readonly name: string }[];
+  readonly limits: readonly { readonly metric: string; readonly add: number }[];
+  readonly [field: string]: unknown;
+}
+
+/** An add-on the workspace holds: how many, and whether it ends at the end of the period (it was taken off). */
+export interface WorkspaceAddon {
+  readonly key: string;
+  readonly name: string;
+  readonly quantity: number;
+  readonly endsAtPeriodEnd: boolean;
+}
+
+/** One line of an invoice basis. Amounts are in the currency's minor units. */
+export interface InvoiceLine {
+  readonly kind: 'plan' | 'addon' | 'usage' | 'proration';
+  readonly key: string;
+  readonly name: string;
+  readonly quantity: number;
+  readonly listAmount: number;
+  readonly amount: number;
+  readonly discount?: { readonly percentOff: number | null; readonly amountOff: number | null } | null;
+}
+
+/** A line of the next invoice: an invoice line, and for usage above what is included its price per unit (minor units, may be a fraction) and what is included. */
+export interface NextInvoiceLine extends InvoiceLine {
+  readonly unitAmount?: string;
+  readonly included?: number;
+}
+
+/**
+ * A metric used past what the plan includes that nothing prices: a hard limit is never billed (`not_billed`); a metered
+ * one with no price per unit for it has none set (`no_price`).
+ */
+export interface UnpricedExtra {
+  readonly metric: string;
+  readonly name: string;
+  readonly extra: number;
+  readonly reason: 'not_billed' | 'no_price';
+}
+
+/**
+ * What this period's invoice comes to so far: the plan, each add-on and the usage above what is included, at the
+ * prices Billing charges (a deal's own prices and discounts applied), with the total and `billedOn`, the date the invoice is
+ * made (the end of the period). Amounts in the currency's minor units. Tax is in when Billing knows it (`tax.basisPoints`
+ * is a number); otherwise the total is before tax.
+ */
+export interface NextInvoice {
+  readonly basis: string | null;
+  readonly billedOn: string;
+  readonly period: { readonly start: string; readonly end: string };
+  readonly plan: string;
+  readonly currency: string;
+  readonly lines: readonly NextInvoiceLine[];
+  readonly dealDiscount: number;
+  readonly tax: { readonly basisPoints: number | null; readonly amount: number };
+  readonly subtotal: number;
+  readonly total: number;
+  readonly collection: 'card' | 'invoice';
+  readonly unpriced: readonly UnpricedExtra[];
+}
+
+/** Where an invoice basis is: not issued yet, issued, paid, overdue, given up, or void. */
+export type InvoiceStatus = 'open' | 'issued' | 'paid' | 'overdue' | 'given_up' | 'void';
+
+/** The buyer's details on invoices, as they were when the period started. */
+export interface InvoiceBuyer {
+  readonly name: string | null;
+  readonly address: string | null;
+  readonly taxId: string | null;
+  readonly invoiceEmail: string | null;
+  readonly country: string | null;
+}
+
+/**
+ * What the workspace owes for one billing period: Bridge's invoice basis, never the legal invoice. `issuer` is the
+ * payment provider that issues it, or null when the app's own system does; `issued` is what the issuer reported.
+ */
+export interface Invoice {
+  readonly id: string;
+  readonly period: { readonly start: string | null; readonly end: string | null };
+  readonly plan: string | null;
+  readonly currency: string;
+  readonly lines: readonly InvoiceLine[];
+  readonly dealDiscount: number;
+  readonly tax: { readonly basisPoints: number | null; readonly amount: number };
+  readonly subtotal: number;
+  readonly total: number;
+  readonly buyer: InvoiceBuyer;
+  readonly collection: 'card' | 'invoice';
+  readonly daysUntilDue: number | null;
+  readonly status: InvoiceStatus;
+  readonly final: boolean;
+  readonly issuer: string | null;
+  readonly issued: { readonly by: string; readonly number: string; readonly issuedAt: string | null; readonly dueAt: string | null; readonly url: string | null } | null;
+  readonly paidAt: string | null;
+}
+
+/** How the workspace pays: card, by invoice, or by invoice while it waits for a card. */
+export type PaysBy = { readonly method: 'card'; readonly cardAddedAt: string | null } | { readonly method: 'invoice' | 'card_pending'; readonly daysUntilDue: number };
+
+/** The workspace's billing details: who pays, the buyer on invoices, and how it pays. */
+export interface BillingDetails {
+  readonly email: string | null;
+  readonly name: string | null;
+  readonly country: string | null;
+  readonly address: string | null;
+  readonly taxId: string | null;
+  readonly invoiceEmail: string | null;
+  readonly paysBy: PaysBy;
+  readonly [field: string]: unknown;
+}
+
+/** A change to the buyer's details on invoices: it applies from the next invoice. */
+export type BillingDetailsChange = Partial<Pick<BillingDetails, 'name' | 'address' | 'taxId' | 'invoiceEmail' | 'country'>>;
 
 export type BillingStatus = 'none' | 'trialing' | 'active' | 'past_due' | 'canceled';
 /** Whether the workspace can be used: `ok`, needs a plan, has a payment due, or is blocked. */
@@ -62,6 +194,8 @@ export interface BillingFacts {
   readonly locked: boolean;
   /** While a payment is overdue and the provider retries it: its schedule. Absent or null otherwise. */
   readonly retry?: BillingRetry | null;
+  /** The add-ons the workspace holds. Absent from a Bridge that does not say. */
+  readonly addons?: readonly WorkspaceAddon[];
   readonly [field: string]: unknown;
 }
 
@@ -82,7 +216,8 @@ export interface BillingGateFacts {
 export interface UsageNumbers {
   readonly periodStart: string;
   readonly periodEnd: string;
-  readonly metrics: readonly { readonly metric: string; readonly used: number; readonly limit: number | null }[];
+  /** Each metric with its `name` in Bridge's catalog, when the developer gave it one. */
+  readonly metrics: readonly { readonly metric: string; readonly name?: string; readonly used: number; readonly limit: number | null }[];
 }
 
 /** What choosing a plan came to: done (or scheduled), or a checkout to send the person to. */
@@ -197,5 +332,33 @@ export function createBilling(deps: BillingDeps) {
     reactivate: () => changing(send<BillingFacts>(ROUTES.payerReactivate)),
     /** Asks Bridge to read the subscription from the payment provider again. */
     refresh: () => changing(send<BillingFacts>(ROUTES.payerRefresh)),
+    /** The add-ons on offer, to buy next to the plan (Bridge's products of kind `addon`). */
+    addons: async () => (await send<(Addon & { kind?: string; archived?: boolean })[]>(ROUTES.addons)).filter((each) => (each.kind ?? 'addon') === 'addon' && each.archived !== true) as Addon[],
+    /**
+     * Adds an add-on to the workspace's plan. A paid one goes through the payment provider: a checkout to send the person
+     * to (`payment_required`), or the running subscription changed and paid now (`waiting_for_payment`).
+     */
+    addAddon: (key: string, choice: { readonly currency?: string; readonly interval?: string; readonly returnUrl?: string } = {}) =>
+      changing(send<PlanChange>(ROUTES.payerAddon, { params: { product: key }, body: { ...returnTo(), ...choice, quantity: 1 } })),
+    /** Takes an add-on off: a paid one ends at the end of the period (`scheduled`), and the facts say so until then. */
+    removeAddon: (key: string) => changing(send<PlanChange>(ROUTES.payerAddon, { params: { product: key }, body: { quantity: 0 } })),
+    /**
+     * What this period's invoice comes to so far: plan, add-ons, usage above what is included, total and the date it is made;
+     * null when nothing is billed. Its billing people only (`billing:read`). Read it again when usage is counted to keep it live.
+     */
+    nextInvoice: async () => {
+      const read = await send<NextInvoice | null | ''>(ROUTES.nextInvoice);
+      return read !== null && typeof read === 'object' ? read : null;
+    },
+    /** The workspace's invoices, newest first: its billing people only (`billing:read`). */
+    invoices: () => send<Invoice[]>(ROUTES.invoices),
+    /** One invoice basis, for its printable page or the issuer's PDF. */
+    invoice: (id: string) => send<Invoice>(ROUTES.invoice, { params: { id } }),
+    /** The workspace's billing details: the buyer on invoices, and how it pays. */
+    details: () => send<BillingDetails>(ROUTES.payerDetails),
+    /** Changes the buyer's details on invoices (`billing:manage`); they apply from the next invoice. */
+    updateDetails: (change: BillingDetailsChange) => changing(send<BillingDetails>(ROUTES.payerUpdate, { body: change })),
+    /** The payment provider's own page where a workspace waiting for a card adds one: send the person to its `url`. */
+    cardSetup: (returnUrl?: string) => send<{ url: string }>(ROUTES.cardSetup, { body: returnUrl === undefined ? returnTo() : { returnUrl } }),
   };
 }

@@ -41,6 +41,51 @@ describe('flags: results only, over OFREP', () => {
     expect(failed.reason('x')).toEqual({ reason: 'ERROR', why: 'bad', entitlement: null });
   });
 
+  it('loads the results once when a page opens with a stored session, not once for the restore and again for the start', async () => {
+    const { fake } = issuerWithPeople();
+    fake.setFlags({ reports: true });
+    const storage = memoryStorage();
+    const first = clientOn(fake, { storage });
+    await first.signIn.start({ email: 'alice@acme.test', password: PASSWORD });
+    await first.ready;
+    await flush();
+    const before = evaluations(fake).length;
+    // The page opens again: the stored session is restored, then the start loads the flags.
+    const reloaded = clientOn(fake, { storage });
+    await reloaded.ready;
+    await flush();
+    expect(reloaded.flags.enabled('reports')).toBe(true);
+    expect(evaluations(fake).length - before).toBe(1);
+  });
+
+  it('still loads the results when the person signs in after the start', async () => {
+    const { fake } = issuerWithPeople();
+    fake.setFlags({ reports: true });
+    const client = clientOn(fake);
+    await client.ready;
+    await client.signIn.start({ email: 'alice@acme.test', password: PASSWORD });
+    await flush();
+    expect(evaluations(fake).filter((request) => request.headers['authorization'] !== undefined)).toHaveLength(1);
+    expect(client.flags.enabled('reports')).toBe(true);
+  });
+
+  it('reads the results after a plan change ends the session right after sign-in, though the renewed token is refused for a moment too (TBP-1201)', async () => {
+    const { fake } = issuerWithPeople();
+    fake.setFlags({ 'bridge-billing-manage': true });
+    const client = clientOn(fake);
+    await client.ready;
+    const tokens = () => fake.requests.filter((request) => request.path.endsWith('/token')).length;
+    const before = tokens();
+    // The plan change lands as the person signs in: Bridge takes back every token issued until a moment after it, so the
+    // sign-in's token is refused, and so is the one the SDK renews at once.
+    fake.refuseTokensFor(600);
+    await client.signIn.start({ email: 'alice@acme.test', password: PASSWORD });
+    await until(() => client.flags.enabled('bridge-billing-manage'), 5_000);
+    // The sign-in, the renewal at once (still refused) and a later one.
+    expect(tokens()).toBeGreaterThanOrEqual(before + 3);
+    expect(client.session.get().status).toBe('signed-in');
+  }, 10_000);
+
   it('revalidates with the ETag: an unchanged answer is a 304 and keeps the results', async () => {
     const { fake } = issuerWithPeople();
     fake.setFlags({ reports: true });

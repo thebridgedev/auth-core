@@ -24,8 +24,12 @@ describe('the package', () => {
     expect(pkg.version).toMatch(/^1\.0\.0-alpha\.\d+$/);
   });
 
-  it('exports the browser entry, the server (and its Node-only file queue), the verifier, i18n and the testing fakes', () => {
-    expect(Object.keys(pkg.exports).sort()).toEqual(['.', './i18n', './package.json', './server', './server/node', './testing', './verifier']);
+  it('tells Bridge the version its package.json says (TBP-868)', async () => {
+    expect((await import('../../version.js')).VERSION).toBe(pkg.version);
+  });
+
+  it('exports the browser entry, the server (and its Node-only file queue and MCP middleware), the CLI sign-in helper, the verifier, i18n and the testing fakes', () => {
+    expect(Object.keys(pkg.exports).sort()).toEqual(['.', './cli', './i18n', './package.json', './server', './server/node', './testing', './verifier']);
   });
 
   it.each(['src/index.ts', 'src/server/index.ts'])('%s bundles for an edge runtime with no Node built-in', async (entry) => {
@@ -81,6 +85,17 @@ describe('the package', () => {
     it("the browser build's file throws as soon as it is imported", async () => {
       await expect(import('../../server/browser.js')).rejects.toThrow(/runs only on a server/);
     });
+  });
+
+  it('states its Node range in engines, and the README says the same (TBP-825)', () => {
+    const engines = (pkg as { engines?: { node?: string } }).engines?.node;
+    expect(engines).toMatch(/^>=\d+\.\d+\.0$/);
+    const [, major, minor] = /^>=(\d+)\.(\d+)\.0$/.exec(engines as string) as RegExpExecArray;
+    const readme = readFileSync(join(root, 'README.md'), 'utf8');
+    expect(readme).toContain(`**Supported versions:** Node ${major}.${minor} or later (\`engines.node ${engines}\`)`);
+    // CI tests the oldest line the range allows (.github/workflows/supported-versions.yml).
+    const workflow = readFileSync(join(root, '.github', 'workflows', 'supported-versions.yml'), 'utf8');
+    expect(workflow).toMatch(new RegExp(`node:\\s*\\[\\s*'${major}'`));
   });
 
   it('has no .npmrc', () => {

@@ -8,6 +8,8 @@ This is the **1.0 alpha** line, for the new version of The Bridge. It is publish
 npm install @nebulr-group/bridge-auth-core@alpha
 ```
 
+**Supported versions:** Node 20.19 or later (`engines.node >=20.19.0`), built and tested on the oldest and newest Node line (20 and 26) from the packed package before every publish. The browser entry and `/server` also run on edge runtimes (Cloudflare Workers, Vercel and Next.js edge, Deno): they use only `fetch` and Web Crypto, and a test bundles them with no Node built-in. `/server/node` is for Node only.
+
 ## One setting: the issuer
 
 Copy your app's **issuer** from its settings in The Bridge. It is the only address the SDK needs. Every endpoint is read from the issuer's published metadata, at version 2 of The Bridge's API, so the SDK never builds an address itself.
@@ -178,7 +180,7 @@ await bridge.workspaces.switch(workspaceId); // every tab follows
 - The access token lives in memory only. The refresh token and ID token are kept in `localStorage`, under a key for your issuer. Pass `storage` to keep them elsewhere.
 - The Bridge replaces the refresh token on every use. Tabs take turns: one tab refreshes and hands the new access token to the others, so two tabs never spend the same refresh token.
 - A hidden tab does not keep a session alive. It refreshes when it is looked at again.
-- When The Bridge cannot be reached, the session is kept and refreshed later. When the session ended (it expired, or was ended elsewhere), you get `signed-out` with the reason `session-ended`. When The Bridge refuses to renew it because the person was removed from the workspace or suspended, the reason is `access-removed`: ask them to sign in again.
+- When The Bridge cannot be reached, the session is kept and refreshed later. When the session ended (it expired, or was ended elsewhere), you get `signed-out` with the reason `session-ended`. When The Bridge refuses to renew it because the person was removed from the workspace or suspended, the reason is `access-removed`: ask them to sign in again. When it refuses because the workspace now asks for a second step the session did not give, the reason is `second-step-required`: ask them to sign in again, and the sign-in asks for the second step or to set one up.
 - Signing out always wins: a refresh still in flight in any tab is dropped, never adopted.
 
 Events: `ready`, `signed-in`, `signed-out`, `workspace-changed`, `session-stale`, `token-refreshed`, `notice`, `error`.
@@ -268,13 +270,30 @@ Missed notices are filled from history. Without a socket, the client polls.
 ## On your server
 
 ```ts
-import { createBridgeServer } from '@nebulr-group/bridge-auth-core/server';
+import { BridgeRefusal, createBridgeServer } from '@nebulr-group/bridge-auth-core/server';
 
 const bridge = createBridgeServer({ issuer: process.env.BRIDGE_ISSUER, appKey: process.env.BRIDGE_APP_KEY });
 
+// One call per route: who may call it, and the flag that gates it.
+export async function report(request: Request) {
+  try {
+    const caller = await bridge.require(request, { featureFlag: 'reports' });
+    // …
+  } catch (error) {
+    if (error instanceof BridgeRefusal) return error.response();
+    throw error;
+  }
+}
+```
+
+`require(request, { accept?, featureFlag?, public? })` checks the credential and answers exactly as every Bridge backend package does. `accept` is `jwt` (a person's or a job's token), `api_token` (a key) or `any` (the default; when both come, the token decides). A key gets in only where `featureFlag` gates the route and the flag is on for the key, or where the route is `public: true`; elsewhere it is refused with `403 KEY_ROUTE_NOT_OPEN`. A flag that is off answers `403 FEATURE_OFF` (or `402 FEATURE_NOT_IN_PLAN` when the plan is why), a person's write in a workspace locked for payment `402 BILLING_GATE_ENGAGED`, and while The Bridge cannot be checked `503` with `Retry-After`, never yes. A `BridgeRefusal` carries the status, body and headers; `response()` gives them as a `Response`. With `public: true` it resolves with null for a caller with no credential that checks out.
+
+The lower-level calls:
+
+```ts
 export async function handle(request: Request) {
-  const actor = await bridge.verify(request); // throws BridgeError: 401, or 503 while The Bridge cannot be checked
-  // actor: { kind, id, personId, workspaceId, sessionId, appId, standing }
+  const actor = await bridge.verify(request); // the credential only: throws BridgeError, 401, or 503 while The Bridge cannot be checked
+  // actor: { kind, id, personId, workspaceId, sessionId, appId, standing, email }
 
   // A person's token, or an API key (x-api-key) that Bridge evaluates for the key's privileges.
   // An app key can name the workspace whose plan applies: forRequest(request, {}, { workspace }).
@@ -305,10 +324,25 @@ try {
 
 `bridge.usage.quota(actor, 'projects')` reads a metric's quota on the server: `{ used, limit, policy, … }`, or `null` when the plan sets no limit on it. A `metered` limit is never refused; the overage is billed.
 
-- **Revocation.** Token checks follow your app's revocation list. A session that ended, a member who was removed or a key that was revoked is refused within seconds. While the list cannot be read, checks answer `unavailable`, never yes. For writes and sensitive actions, pass `{ strict: true }` for a tighter limit.
+- **Revocation.** Token checks follow your app's revocation list. A session that ended, a member who was removed or a key that was revoked is refused within about a second. While the list cannot be read, checks answer `unavailable`, never yes. The list is read with your app key (`x-api-key`), sent only to the issuer's own address: Bridge serves an app's list to that app's own key only, so token checks need `appKey`, and without it every check is refused (`misconfigured`). For writes and sensitive actions, pass `{ strict: true }` for a tighter limit. How the list is followed (`revocationUpdates`):
+  - **`'live'` (the default, and the recommended way).** Your server holds one connection to Bridge's Live, on your app's server channel, which only your app's servers can join: it asks Bridge for a short join ticket with the app key (the key itself never goes over that connection). When an entry is written, Bridge says "the list changed" there and your server fetches the new entries at once; otherwise it fetches once a minute as a safety check, and a check on a copy older than 75 seconds fetches before it answers (a strict check, older than 30 seconds). Notices in a burst are folded into one fetch a second. A notice carries only a lane and a number, never who was revoked, and is only a reason to fetch sooner: the signed list stays the only proof, so a lost, late or forged notice can never make a revoked token pass. `server.status().updates` says `live` or `polling`.
+  - **`'polling'`, and the automatic fallback.** The server fetches the list every 5 seconds while it checks tokens and once a minute while it checks none, and a check on a copy more than 10 seconds old fetches before it answers (`revocationIntervalMs`; the bound is twice it). Used by itself on edge and serverless runtimes (Vercel and Next.js edge, Cloudflare Workers, AWS Lambda, Vercel, Netlify, Google Cloud Functions and Cloud Run, Azure Functions, Deno Deploy) where a function lives for one request, on a runtime without a WebSocket (Node before 22), and whenever Live cannot be reached, until it can again. Choose it outright with `revocationUpdates: 'polling'`.
 - **Writes in a workspace that is not in good standing.** When the request is a write (any method but `GET`, `HEAD` and `OPTIONS`; read from the `Request`, or pass `{ method }`) by a signed-in person, `check` and `verify` also look at the workspace. A workspace that is suspended or scheduled for deletion refuses with 403 (`workspace-not-active`, `error.problem.standing` says which); one locked for payment refuses with 402 (`billing-locked`); and while The Bridge cannot say, the write is refused with 503, never allowed. Reads always pass. The refusal is a `BridgeError` whose `problem` is the RFC 9457 body to send back. Keys are not affected.
 - **Keys.** A request with `x-api-key` is checked as a key and becomes the same kind of Actor.
+- **Which packages you run.** Every request to Bridge that carries a credential (the person's token in the browser, the app key on your server) names the Bridge packages and versions in a `Bridge-Client` header, such as `bridge-nestjs/1.0.0-alpha.11 auth-core/1.0.0-alpha.34`, so your app's command center shows what it runs. A request without a credential, and any request to your own API through `bridge.fetch`, never carries it; in a browser it costs no extra request, since a request with a token is preflighted anyway. It is information only: Bridge never decides anything on it, and what a browser says is whatever the page says.
 - **Flags for someone who is not signed in.** `bridge.flags.forVisitor(hints?)` gives what Bridge shows a visitor: the flags marked public, and nothing else, so any other flag gives its fallback. It sends no credential, your app key never speaks for a stranger, and `hints` are facts your server knows, never what the visitor said. Use it for a public route. An answer is kept per hints for `visitorFlagsTtlMs` (10 seconds by default; 0 asks every time), and while Bridge cannot answer every flag gives its fallback.
+- **One workspace, with no request in hand.** A scheduled job or an admin task that serves many workspaces reads one workspace's flags and limits with the app key: `bridge.flags.forWorkspace(workspaceId, hints?)` and `bridge.usage.quota(metric, { workspace })`. The key is sent with `Bridge-Workspace`. The results are the app key's: rules on the workspace's plan and on the key's privileges apply, and rules on a person (a role, a user, an email, a percentage by user) never match. Bridge decides which workspaces the key reaches, and its refusal (a workspace of another app) is thrown. While Bridge cannot answer, `forWorkspace` gives an empty set, so every flag gives its fallback, and `quota` throws. Each answer is kept per workspace (and hints or metric) for `workspaceReadsTtlMs` (30 seconds by default; 0 asks every time), so a change in the dashboard shows after that at the latest. Needs `appKey`.
+
+  ```ts
+  // A nightly job: no person, no request.
+  for (const workspaceId of workspaceIds) {
+    const flags = await bridge.flags.forWorkspace(workspaceId);
+    if (!flags.enabled('export-csv')) continue;
+    const seats = await bridge.usage.quota('seats', { workspace: workspaceId });
+    if (seats !== null && seats.used >= seats.limit) await remindToUpgrade(workspaceId);
+  }
+  ```
+- **One sign-in, one `sessionId`.** `actor.sessionId` is the token's `sid`: the id of the sign-in the request comes from. It stays the same through silent refreshes for the whole life of that sign-in, and the next sign-in gets a new one. It is random and says nothing about the person. Key a "signed in" entry of your own on it, never on the token (a token changes every few minutes), or read Bridge's own record of each sign-in, `identity.signed_in`, in the audit log (`bridge.activity.list()` in the browser client). A key's Actor has none (`null`).
 - **No roles in the Actor.** Gate with flags.
 - **Usage** is counted only from servers. A batch that fails is sent again with the same ids, so nothing is counted twice. A batch The Bridge refuses as malformed is logged and dropped, so it never holds up the rest. While The Bridge cannot be reached, at most `maxQueuedReports` (10,000) wait; past that, the oldest are dropped and logged. Call `bridge.usage.flush()` before a short-lived process ends.
 - **Flags found in code.** With `appKey`, a flag your server reads that The Bridge gave no result for is reported once per process, in the background, so it shows in the dashboard as found in code, switched off, until you set it up. The key needs the privilege `flags.discoveries:write`; without it the report is refused and nothing is made.
@@ -318,6 +352,41 @@ try {
 - **Edge runtimes.** `./server` uses only `fetch` and Web Crypto.
 
 The low-level checker is at `@nebulr-group/bridge-auth-core/verifier`.
+
+### A sign-in session on your server
+
+For an app whose server builds pages (SvelteKit, Next.js, Angular SSR), the server can sign the person in itself and know who is asking on the very first request. Turn it on with `session`; it needs `appKey` and the app's own `secret` list, and refuses to start without either:
+
+```ts
+const bridge = createBridgeServer({ issuer, appKey, session: { secret: [sessionSecret] } });
+
+// Once per request, before anything else (the framework packages do this for you).
+export async function handle(request: Request, clientAddress: string) {
+  const answered = await bridge.session.handle(request, { address: clientAddress }); // the routes under /auth/session
+  if (answered) return answered;
+
+  const resolved = await bridge.session.resolve(request); // null: no session cookie, or the request has its own bearer or key
+  const headers = new Headers(request.headers);
+  if (resolved?.authorization) headers.set('authorization', resolved.authorization);
+  // From here on require and flags.forRequest see an ordinary bearer request.
+  const response = await render({ headers, method: request.method }, resolved?.actor ?? null);
+  for (const line of resolved?.setCookie ?? []) response.headers.append('set-cookie', line);
+  return response;
+}
+```
+
+- **The routes.** `POST /auth/session/start` (`{ returnTo }`; answers `{ request, url }`: the sign-in request to run the steps on, and Bridge's hosted page for it), `GET /auth/session/callback` (Bridge sends the browser here with the code), `POST /auth/session/token` (`{ access_token, expires_in, workspace }` for the page's own calls to Bridge), `POST /auth/session/workspace` (`{ workspace }`), `POST /auth/session/sign-out` (`{ redirectTo }`; answers `{ ended, redirectTo }`). `session.base` moves them. Register `https://<your app>/auth/session/callback` as a sign-in return.
+- **What the browser holds.** Two cookies, both HttpOnly, Secure, SameSite=Lax and host-only, named with a short hash of the app id: `__Host-bridge-rt-<h>` holds the refresh token sealed (AES-256-GCM through Web Crypto, a new key for every value), and `__Host-bridge-at-<h>` holds the 5-minute access token as Bridge signed it. On `http://localhost` they are `bridge-rt-<h>` and `bridge-at-<h>`, without Secure; plain `http` on any other host is refused. Neither holds who the person is: that is read from the verified access token on every request.
+- **Every request is checked.** `resolve` renews the access token when it has less than a minute left (the refresh token rotates every time; requests of one session in one process share one renewal) and runs it through the same check as any bearer: signature, expiry and the revocation list. A session ended at Bridge, a removed member or a plan change is refused within seconds, and its cookies are cleared. Writes are strict by default, as for any bearer; pass `strict: true` to `require` on pages that show sensitive data.
+- **The request's own credential wins.** A request with `Authorization` or `x-api-key` is left alone, so backends and scripts are answered exactly as before.
+- **Cross-site.** The session routes, and any write that is known only by the cookies, need the app's own `Origin` (or `Sec-Fetch-Site: same-origin`); otherwise `403 cross-site`. `start` is limited to 10 a minute per client address (`429 too-many`).
+- **Secrets.** The cookies are sealed with the app's own `session.secret` list, separate from the app key: at least one entry, each at least 32 characters (for example 32 random bytes, base64). The first seals and every one opens, so put a new one first to rotate without signing anyone out. Changing the app key signs nobody out. Without it, `createBridgeServer` refuses to start (`[bridge] createBridgeServer: session mode needs a secret …`).
+- **The page.** `createBridge({ issuer, serverSession: true })` takes the page's 5-minute access tokens from `/auth/session/token` (or the path given instead of `true`, which must equal the server's `session.base`), switches workspace and signs out through the server, keeps nothing in `localStorage`, and never trades a code.
+- **Lifetime.** The refresh cookie lives to the session's absolute end, at most 30 days; a longer end is held to 30 days and warned about once.
+- **Behind a proxy** that hides the public address, pass `session: { origin: 'https://app.example.com' }`.
+- **Edge runtimes.** The session uses only `fetch` and Web Crypto.
+
+The guide: [A sign-in session on your server](learning/server-session/server-session.md).
 
 ### Managing Bridge from your server
 
@@ -333,6 +402,8 @@ await mgmt.users.invite(workspace.id, { email: 'bob@acme.test', role: 'ADMIN' })
 await mgmt.flags.toggle('beta-banner', true);
 const events = await mgmt.events.query({ type: 'accounts.member_added', since: '24h' });
 ```
+
+A package built on auth-core passes its own name and version as `packages` (`[{ name: 'bridge-nestjs', version }]`), as it does to `createBridgeServer`: every call, which always carries the app key, names them in `Bridge-Client`, only to the issuer's origin. A package with its own client for Bridge's API wraps its fetch with `bridgeClientFetch({ issuer, packages })` from the same entry, which adds the header by the same rule.
 
 | Area | Calls |
 |---|---|
@@ -407,6 +478,12 @@ const request = readHandoffRequest(location.search); // refuses anything but htt
 const step = await bridge.signIn.handoff({ email, password, codeChallenge: request.codeChallenge });
 if (step.done) location.assign(handoffReturnUrl(request, step.code, bridge.issuer));
 ```
+
+## Your MCP endpoint and your own CLI
+
+Your app's users can reach it from an AI assistant, through your MCP endpoint, and from a terminal, through your own CLI, signed in with their app account. Put the guard in MCP mode in front of the endpoint (`bridgeMcpGuard` from `@nebulr-group/bridge-auth-core/server`, mounted with `bridgeMcpMiddleware` from `@nebulr-group/bridge-auth-core/server/node`), and use the CLI helper in your tool (`createBridgeCli` from `@nebulr-group/bridge-auth-core/cli`): browser sign-in, a private session store and renewal.
+
+The guide, step by step: https://github.com/thebridgedev/bridge-cli/blob/guides/v1/auth-core/learning/mcp-and-cli/mcp-and-cli.md, on Bridge's public guides, always the current one. Your coding agent gets the same with `npx @nebulr-group/bridge-cli@alpha guide mcp-and-cli`, or Bridge's MCP server with `get_integration_guide` topic `mcp-and-cli`. A working example is in `examples/mcp-cli-node`, which also ships in this package.
 
 ## Errors
 
