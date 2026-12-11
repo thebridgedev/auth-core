@@ -8,12 +8,11 @@
  *   moved to another cookie, app or Bridge environment.
  * - Format: `v1.<salt>.<nonce>.<ciphertext>`, each part base64url.
  *
- * The base secrets are a list: the first seals, every one opens (rotation without signing everyone out). Without a list
- * of its own the app key is the one base secret, through its own HKDF label, so a new app key signs everyone out once.
+ * The base secrets are the app's own list, separate from the app key: the first seals, every one opens (rotation
+ * without signing everyone out). Nothing here depends on the app key, so a new app key keeps everyone signed in.
  */
 
 const VALUE_INFO = 'bridge-session v1';
-const APP_KEY_INFO = 'bridge-session app-key v1';
 const SALT_BYTES = 16;
 const NONCE_BYTES = 12;
 /** A secret of its own must be at least this long: it is the only thing between a cookie and the refresh token in it. */
@@ -61,12 +60,10 @@ async function hkdfMaterial(bytes: Uint8Array<ArrayBuffer>): Promise<CryptoKey> 
   return subtle().importKey('raw', bytes, 'HKDF', false, ['deriveKey', 'deriveBits']);
 }
 
-/** The base secrets, first to seal with. Each `secret` entry is used as given; the app key goes through its own label. */
-export async function sealKeys(secrets: readonly string[] | null, appKey: string): Promise<readonly SealKey[]> {
-  if (secrets !== null) return Promise.all(secrets.map(async (secret) => ({ material: await hkdfMaterial(encoder.encode(secret)) })));
-  const fromKey = await hkdfMaterial(encoder.encode(appKey));
-  const bits = await subtle().deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: encoder.encode(APP_KEY_INFO) }, fromKey, 256);
-  return [{ material: await hkdfMaterial(new Uint8Array(bits)) }];
+/** The base secrets, first to seal with: each entry of the app's `secret` list, as given. */
+export async function sealKeys(secrets: readonly string[]): Promise<readonly SealKey[]> {
+  if (secrets.length === 0) throw new Error('No secret to seal with.');
+  return Promise.all(secrets.map(async (secret) => ({ material: await hkdfMaterial(encoder.encode(secret)) })));
 }
 
 function valueKey(key: SealKey, salt: Uint8Array<ArrayBuffer>, usage: 'encrypt' | 'decrypt'): Promise<CryptoKey> {

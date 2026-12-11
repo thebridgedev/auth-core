@@ -21,6 +21,8 @@ export const ORIGIN = 'https://bridge.test';
 export const ISSUER = `${ORIGIN}/identity-access/apps/${APP}`;
 export const AUDIENCE = `${ORIGIN}/api`;
 export const APP_KEY = 'app-key-1';
+/** The app's own session secret, separate from the app key. */
+export const SESSION_SECRET = 's'.repeat(32) + '-the-apps-own-session-secret';
 export const APP_ORIGIN = 'https://app.example.test';
 const LIST = `${ORIGIN}/v2/lanes`;
 const JWKS = `${ORIGIN}/v2/identity-access/apps/${APP}/jwks.json`;
@@ -63,10 +65,12 @@ interface Session {
 export interface StandInOptions {
   /** How long an access token lives, in seconds. @default 300 */
   readonly accessSeconds?: number;
-  /** The absolute end of an app-key session (G5). @default 30 days */
+  /** The app's absolute end for an app-key session (G5); Bridge holds it to 30 days at most. @default 30 days */
   readonly absoluteEndMs?: number;
   /** Whether the token answer carries `refresh_token_expires_in` (G6). @default false */
   readonly refreshLifetime?: boolean;
+  /** What the token answer says for `refresh_token_expires_in`, whatever the session's end (a Bridge that does not hold the 30-day ceiling). */
+  readonly reportedLifetimeS?: number;
   /** Whether Bridge lists a hosted sign-in page. @default true */
   readonly hostedPage?: boolean;
 }
@@ -90,6 +94,7 @@ export async function sessionStandIn(standIn: StandInOptions = {}) {
   const calls: { path: string; grant?: string; apiKey: string | null; body: Record<string, unknown> }[] = [];
   let down = false;
   let listDown = false;
+  const appKeys = new Set([APP_KEY]);
   let stepUpFor: string | null = null;
   let extraPrivileges = 0;
 
@@ -147,7 +152,7 @@ export async function sessionStandIn(standIn: StandInOptions = {}) {
       token_type: 'Bearer',
       expires_in: standIn.accessSeconds ?? 300,
       refresh_token: refresh,
-      ...(standIn.refreshLifetime ? { refresh_token_expires_in: Math.floor((session.endsAt - now()) / 1000) } : {}),
+      ...(standIn.reportedLifetimeS !== undefined ? { refresh_token_expires_in: standIn.reportedLifetimeS } : standIn.refreshLifetime ? { refresh_token_expires_in: Math.floor((session.endsAt - now()) / 1000) } : {}),
     };
   }
 
@@ -161,8 +166,8 @@ export async function sessionStandIn(standIn: StandInOptions = {}) {
   async function serve(request: Request): Promise<Response | undefined> {
     const url = new URL(request.url);
     const apiKey = request.headers.get('x-api-key');
-    if (apiKey !== null && apiKey !== APP_KEY) return oauth(401, 'invalid_client', 'The app key is not valid.');
-    const byKey = apiKey === APP_KEY;
+    if (apiKey !== null && !appKeys.has(apiKey)) return oauth(401, 'invalid_client', 'The app key is not valid.');
+    const byKey = apiKey !== null;
     const body = (await request.clone().json().catch(() => ({}))) as Record<string, unknown>;
     const path = url.pathname;
     const watched = [`${new URL(AT).pathname}/sign-in-requests`, `${new URL(AT).pathname}/token`, `${new URL(AT).pathname}/revoke`, '/v2/identity-access/sign-out'];
@@ -185,7 +190,7 @@ export async function sessionStandIn(standIn: StandInOptions = {}) {
         if (body['redirect_uri'] !== code.request.redirectUri) return oauth(400, 'invalid_grant', 'Another redirect_uri.');
         if (typeof body['code_verifier'] !== 'string' || hash(body['code_verifier']) !== code.request.challenge) return oauth(400, 'invalid_grant', 'PKCE does not match.');
         code.used = true;
-        const session: Session = { id: `ses-${token().slice(0, 10)}`, person: code.person, byAppKey: code.request.byAppKey, endsAt: now() + (standIn.absoluteEndMs ?? 30 * 86_400_000), workspace: code.person.workspaces[0] as string, ended: false, chain: [] };
+        const session: Session = { id: `ses-${token().slice(0, 10)}`, person: code.person, byAppKey: code.request.byAppKey, endsAt: now() + Math.min(standIn.absoluteEndMs ?? 30 * 86_400_000, 30 * 86_400_000), workspace: code.person.workspaces[0] as string, ended: false, chain: [] };
         sessions.set(session.id, session);
         return Response.json(await issue(session));
       }
@@ -205,7 +210,8 @@ export async function sessionStandIn(standIn: StandInOptions = {}) {
         if (current !== undefined && current.token === presented && !current.used) {
           current.used = true;
         } else if (previous !== undefined && previous.token === presented && current !== undefined && !current.used) {
-          // G2: the reply with `current` was lost; it was never used, so it is retired and a new one issued.
+          // G2: the reply with `current` was lost, or another renewal raced it; it was never used, so it is retired and a
+          // new one issued. The retired token, used later, ends the session: one live chain.
           current.retired = true;
         } else {
           // A token used before, or older than the previous one: a second holder. The session ends.
@@ -257,10 +263,15 @@ export async function sessionStandIn(standIn: StandInOptions = {}) {
     list,
     calls,
     sessions,
+    /** Calls Bridge's token endpoint as the app server does (for the race tests). */
+    async refreshWith(refreshToken: string) {
+      const answer = await fetchFn(`${AT}/token`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': APP_KEY }, body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: refreshToken }) });
+      return { status: answer.status, body: (await answer.json()) as Record<string, unknown> };
+    },
     fetch: fetchFn,
     /** A server on this Bridge, with the session on. */
     server(options: Partial<BridgeServerOptions> = {}) {
-      return createBridgeServer({ issuer: ISSUER, fetch: fetchFn, appKey: APP_KEY, revocationUpdates: 'polling', revocationIntervalMs: 20, usageFlushMs: 60_000, session: true, ...options });
+      return createBridgeServer({ issuer: ISSUER, fetch: fetchFn, appKey: APP_KEY, revocationUpdates: 'polling', revocationIntervalMs: 20, usageFlushMs: 60_000, session: { secret: SESSION_SECRET }, ...options });
     },
     /** The person finishes the sign-in steps on a request: Bridge sends the browser to the return with a code. */
     approve(requestId: string, person: Person = ALICE): string {
@@ -289,6 +300,10 @@ export async function sessionStandIn(standIn: StandInOptions = {}) {
     },
     setDown(value: boolean) {
       down = value;
+    },
+    /** A new app key for the app (the old one keeps working until removed). */
+    addAppKey(key: string) {
+      appKeys.add(key);
     },
     /** The revocation list cannot be read (Bridge unreachable for the list). */
     setListDown(value: boolean) {

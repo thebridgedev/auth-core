@@ -1,16 +1,16 @@
 import { createHash } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BridgeError } from '../../core/errors.js';
 import { requireCaller } from '../../server/require.js';
 import type { BridgeServer } from '../../server/index.js';
-import { REVOKE_RETRY_MS } from '../../server/session.js';
+import { NO_SECRET, REVOKE_RETRY_MS } from '../../server/session.js';
 import { appHash, open, seal, sealKeys } from '../../server/session-seal.js';
 import { BACKEND_CREDENTIALS, CREDENTIAL_HEADERS } from '../conformance/backend-credentials.js';
 import { SERVER_SESSION, type Scenario, type SessionRow } from '../conformance/server-session.js';
 import { APP } from '../verifier/fixtures.js';
 import { bridgeFor, OPTIONS } from './backend-stand-in.js';
 import { appRoute, Jar, requestTo, signIn, tick, until } from './session-helpers.js';
-import { ALICE, APP_ORIGIN, ISSUER, sessionStandIn, type Person, type SessionStandIn } from './session-stand-in.js';
+import { ALICE, APP_ORIGIN, ISSUER, SESSION_SECRET, sessionStandIn, type Person, type SessionStandIn } from './session-stand-in.js';
 
 /**
  * The server sign-in session (TBP-1320), against a strict local Bridge stand-in (G1, G2, G5 as the design says).
@@ -176,7 +176,7 @@ async function prepare(row: SessionRow): Promise<Prepared> {
       return { ...made, request: send(jar) };
     }
     case 'other-issuer-refresh': {
-      const keys = await sealKeys(null, 'app-key-1');
+      const keys = await sealKeys([SESSION_SECRET]);
       jar.cookies.set(RT, await seal(keys, RT, 'https://other-bridge.test/identity-access/apps/app-acme', 'some-refresh-token'));
       jar.cookies.delete(AT);
       return { ...made, request: send(jar) };
@@ -269,18 +269,18 @@ describe('server session: the 31 backend rows answer as before with the session 
 
 describe('server session: sealing', () => {
   it('opens what it sealed, and nothing moved to another cookie or issuer', async () => {
-    const keys = await sealKeys([SECRET_A], 'unused');
+    const keys = await sealKeys([SECRET_A]);
     const sealed = await seal(keys, RT, ISSUER, 'refresh-1');
     expect(sealed).toMatch(/^v1\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$/);
     expect(await open(keys, RT, ISSUER, sealed)).toEqual({ plain: 'refresh-1', keyIndex: 0 });
     expect(await open(keys, AT, ISSUER, sealed)).toBeNull();
     expect(await open(keys, RT, 'https://other.test', sealed)).toBeNull();
-    expect(await open(await sealKeys([SECRET_B], 'unused'), RT, ISSUER, sealed)).toBeNull();
+    expect(await open(await sealKeys([SECRET_B]), RT, ISSUER, sealed)).toBeNull();
     expect(await open(keys, RT, ISSUER, 'v1.not.sealed.value')).toBeNull();
   });
 
   it('uses a new salt, so a new key, and a new nonce for every value', async () => {
-    const keys = await sealKeys(null, 'app-key-1');
+    const keys = await sealKeys([SESSION_SECRET]);
     const sealed = await Promise.all(Array.from({ length: 500 }, () => seal(keys, RT, ISSUER, 'same value')));
     const salts = new Set(sealed.map((value) => value.split('.')[1]));
     const nonces = new Set(sealed.map((value) => value.split('.')[2]));
@@ -289,16 +289,14 @@ describe('server session: sealing', () => {
   });
 
   it('opens with every secret in the list and says which one', async () => {
-    const old = await seal(await sealKeys([SECRET_A], 'k'), RT, ISSUER, 'r');
-    expect(await open(await sealKeys([SECRET_B, SECRET_A], 'k'), RT, ISSUER, old)).toEqual({ plain: 'r', keyIndex: 1 });
+    const old = await seal(await sealKeys([SECRET_A]), RT, ISSUER, 'r');
+    expect(await open(await sealKeys([SECRET_B, SECRET_A]), RT, ISSUER, old)).toEqual({ plain: 'r', keyIndex: 1 });
   });
 
-  it('derives the default secret from the app key: another app key opens nothing', async () => {
-    const sealed = await seal(await sealKeys(null, 'app-key-1'), RT, ISSUER, 'r');
-    expect(await open(await sealKeys(null, 'app-key-1'), RT, ISSUER, sealed)).not.toBeNull();
-    expect(await open(await sealKeys(null, 'app-key-2'), RT, ISSUER, sealed)).toBeNull();
-    // Its own label: the app key used as a secret directly is another key.
-    expect(await open(await sealKeys(['app-key-1'], 'x'), RT, ISSUER, sealed)).toBeNull();
+  it('depends on the secret only, never on the app key', async () => {
+    const sealed = await seal(await sealKeys([SECRET_A]), RT, ISSUER, 'r');
+    expect(await open(await sealKeys([SECRET_A]), RT, ISSUER, sealed)).not.toBeNull();
+    expect(await open(await sealKeys(['app-key-1'.padEnd(40, 'x')]), RT, ISSUER, sealed)).toBeNull();
   });
 
   it('names cookies with the first 8 hex of SHA-256 of the app id', async () => {
@@ -514,7 +512,7 @@ describe('server session: Bridge as the design says (the stand-in is strict)', (
   it('refuses to renew an app-key session without the app key (G1)', async () => {
     const { bridge, jar } = await signedIn();
     const sealed = jar.cookies.get(RT) as string;
-    const refresh = (await open(await sealKeys(null, 'app-key-1'), RT, ISSUER, sealed))?.plain as string;
+    const refresh = (await open(await sealKeys([SESSION_SECRET]), RT, ISSUER, sealed))?.plain as string;
     const answer = await bridge.fetch(`${ISSUER.replace('/identity-access/apps/', '/v2/identity-access/apps/')}/token`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: refresh }) });
     expect(answer.status).toBe(401);
   });
@@ -526,6 +524,65 @@ describe('server session: Bridge as the design says (the stand-in is strict)', (
     const answers = await Promise.all(Array.from({ length: 5 }, () => appRoute(server, requestTo('/api/me', jar))));
     expect(answers.map((each) => each.status)).toEqual([200, 200, 200, 200, 200]);
     expect(bridge.calls.filter((each) => each.grant === 'refresh_token').length - before).toBe(1);
+  });
+
+  it('two parallel requests with the same expired access cookie: exactly one renewal, both succeed with its tokens', async () => {
+    const { server, jar, bridge } = await signedIn();
+    jar.cookies.delete(AT);
+    const before = bridge.calls.filter((each) => each.grant === 'refresh_token').length;
+    const [first, second] = await Promise.all([appRoute(server, requestTo('/api/me', jar)), appRoute(server, requestTo('/api/reports', jar))]);
+    expect([first?.status, second?.status]).toEqual([200, 200]);
+    expect(bridge.calls.filter((each) => each.grant === 'refresh_token').length - before).toBe(1);
+    const accessOf = (response: Response) => sessionLines(response).find((line) => line.startsWith(`${AT}=`))?.split(';')[0];
+    expect(accessOf(first as Response)).toBe(accessOf(second as Response));
+    const refreshOf = async (response: Response) => (await open(await sealKeys([SESSION_SECRET]), RT, ISSUER, (sessionLines(response).find((line) => line.startsWith(`${RT}=`)) as string).split(';')[0]!.slice(RT.length + 1)))?.plain;
+    expect(await refreshOf(first as Response)).toBe(await refreshOf(second as Response));
+  });
+
+  it('a workspace switch racing a renewal of the same session waits for it, so Bridge sees one chain', async () => {
+    const { server, jar, bridge } = await signedIn();
+    jar.cookies.delete(AT);
+    const [renewed, switched] = await Promise.all([
+      appRoute(server, requestTo('/api/me', jar)),
+      server.session.handle(requestTo('/auth/session/workspace', jar, { method: 'POST', body: { workspace: 'ws-globex' } })),
+    ]);
+    expect([renewed.status, switched?.status]).toEqual([200, 200]);
+    const session = [...bridge.sessions.values()][0];
+    expect(session?.ended).toBe(false);
+    expect(session?.chain.filter((link) => link.retired)).toEqual([]);
+  });
+
+  it('Bridge, across processes: a racing second renewal retires the first, unused reply; using that one later ends the session', async () => {
+    const { bridge, jar } = await signedIn();
+    const first = (await open(await sealKeys([SESSION_SECRET]), RT, ISSUER, jar.cookies.get(RT) as string))?.plain as string;
+    const [a, b] = [await bridge.refreshWith(first), await bridge.refreshWith(first)];
+    expect([a.status, b.status]).toEqual([200, 200]);
+    // The winner (b) works; a's token was retired, and using it is a second holder.
+    expect((await bridge.refreshWith(a.body['refresh_token'] as string)).status).toBe(400);
+    expect([...bridge.sessions.values()][0]?.ended).toBe(true);
+  });
+
+  it('Bridge: retrying with the previous token after a lost reply works while the new token was never used', async () => {
+    const { bridge, jar } = await signedIn();
+    const first = (await open(await sealKeys([SESSION_SECRET]), RT, ISSUER, jar.cookies.get(RT) as string))?.plain as string;
+    const lost = await bridge.refreshWith(first);
+    const retried = await bridge.refreshWith(first);
+    expect([lost.status, retried.status]).toEqual([200, 200]);
+    expect((await bridge.refreshWith(retried.body['refresh_token'] as string)).status).toBe(200);
+    expect([...bridge.sessions.values()][0]?.ended).toBe(false);
+  });
+
+  it('the absolute end is at most 30 days: a longer one is held to 30 and warned about once, never thrown', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { server, jar } = await signedIn({}, { reportedLifetimeS: 60 * 86_400 });
+    const age = (line: string | undefined) => Number(/Max-Age=(\d+)/.exec(line ?? '')?.[1]);
+    expect(age(jar.lines.find((line) => line.startsWith(`${RT}=`)))).toBe(30 * 86_400);
+    const renewed = await refreshVia(server, jar);
+    expect(renewed.status).toBe(200);
+    expect(age(sessionLines(renewed).find((line) => line.startsWith(`${RT}=`)))).toBe(30 * 86_400);
+    expect(warn.mock.calls.filter(([message]) => String(message).includes('30 days'))).toHaveLength(1);
+    const { jar: shorter } = await signedIn({}, { reportedLifetimeS: 7 * 86_400 });
+    expect(age(shorter.lines.find((line) => line.startsWith(`${RT}=`)))).toBe(7 * 86_400);
   });
 
   it('a session past its absolute end is not renewed (G5)', async () => {
@@ -551,11 +608,49 @@ describe('server session: setup', () => {
     expect(() => bridge.server({ appKey: undefined })).toThrow(BridgeError);
   });
 
-  it('refuses a short secret, a base that is not a path, and an origin that is not one', async () => {
+  it('refuses to start without its own secret: missing, empty, or shorter than 32 characters', async () => {
     const bridge = await sessionStandIn();
-    expect(() => bridge.server({ session: { secret: 'short' } })).toThrow(/at least 32/);
-    expect(() => bridge.server({ session: { base: 'auth/session/' } })).toThrow(/session.base/);
-    expect(() => bridge.server({ session: { origin: 'https://app.example.test/path' } })).toThrow(/session.origin/);
+    for (const session of [{}, { secret: [] }, { secret: '' }, { secret: 'short' }, { secret: [SECRET_A, 'short'] }, true]) {
+      expect(() => bridge.server({ session: session as never })).toThrow(NO_SECRET);
+    }
+    expect(NO_SECRET).toMatch(/^\[bridge\] createBridgeServer: session mode needs a secret/);
+    const plain = bridge.server({ session: undefined });
+    servers.push(plain);
+  });
+
+  it('refuses a base that is not a path, and an origin that is not one', async () => {
+    const bridge = await sessionStandIn();
+    expect(() => bridge.server({ session: { secret: SECRET_A, base: 'auth/session/' } })).toThrow(/session.base/);
+    expect(() => bridge.server({ session: { secret: SECRET_A, origin: 'https://app.example.test/path' } })).toThrow(/session.origin/);
+  });
+
+  it('a changed app key keeps everyone signed in: the cookies are sealed with the secret, not the key', async () => {
+    const { bridge, jar } = await signedIn();
+    bridge.addAppKey('app-key-2');
+    const server = bridge.server({ appKey: 'app-key-2' });
+    servers.push(server);
+    const fresh = await appRoute(server, requestTo('/api/me', jar));
+    expect(await fresh.json()).toMatchObject({ caller: 'person', email: 'alice@acme.test' });
+    const renewed = await refreshVia(server, jar);
+    expect(renewed.status).toBe(200);
+    expect(bridge.calls.filter((each) => each.grant === 'refresh_token').at(-1)?.apiKey).toBe('app-key-2');
+  });
+
+  it('rotates with two secrets: the new one seals, the old one still opens, and once dropped signs out', async () => {
+    const bridge = await sessionStandIn();
+    const before = bridge.server({ session: { secret: SECRET_A } });
+    servers.push(before);
+    const jar = new Jar();
+    await signIn(bridge, before, jar);
+    const rotated = bridge.server({ session: { secret: [SECRET_B, SECRET_A] } });
+    servers.push(rotated);
+    const resealed = await appRoute(rotated, requestTo('/api/me', jar));
+    expect(resealed.status).toBe(200);
+    jar.take(resealed);
+    expect(await open(await sealKeys([SECRET_B]), RT, ISSUER, jar.cookies.get(RT) as string)).not.toBeNull();
+    const onlyNew = bridge.server({ session: { secret: SECRET_B } });
+    servers.push(onlyNew);
+    expect((await refreshVia(onlyNew, jar)).status).toBe(200);
   });
 
   it('is off without the option: both answer null', async () => {
@@ -567,7 +662,7 @@ describe('server session: setup', () => {
   });
 
   it('uses session.origin behind a proxy that hides it', async () => {
-    const { bridge, server } = await setUp({ session: { origin: APP_ORIGIN } });
+    const { bridge, server } = await setUp({ session: { secret: SECRET_A, origin: APP_ORIGIN } });
     const started = (await server.session.handle(requestTo('/auth/session/start', null, { method: 'POST', at: 'http://10.0.0.5:3000', body: {} }), '203.0.113.7'))!;
     expect(started.status).toBe(200);
     const { request } = (await started.json()) as { request: string };

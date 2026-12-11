@@ -137,11 +137,12 @@ export interface BridgeServerOptions {
    */
   readonly packages?: readonly { readonly name: string; readonly version: string }[];
   /**
-   * Turns on the server sign-in session, for an app whose server builds pages: `true`, or {@link ServerSessionOptions}.
-   * The server signs the person in itself, keeps the refresh token sealed in a cookie the page cannot read, and gives
-   * the page only 5-minute access tokens. Needs `appKey`. See `server.session`.
+   * Turns on the server sign-in session, for an app whose server builds pages: {@link ServerSessionOptions}, with the
+   * app's own `secret` list (required). The server signs the person in itself, keeps the refresh token sealed in a cookie
+   * the page cannot read, and gives the page only 5-minute access tokens. Needs `appKey` too. Without either it refuses
+   * to start. See `server.session`.
    */
-  readonly session?: ServerSessionOptions | true;
+  readonly session?: ServerSessionOptions;
 }
 
 export interface VerifyOptions {
@@ -421,16 +422,18 @@ export function createBridgeServer(options: BridgeServerOptions) {
   ready.catch(() => undefined);
 
   // The server sign-in session: off unless asked for, and then only with the app key.
-  if (options.session !== undefined && (options.session as unknown) !== false && appKey === null) {
-    throw new BridgeError('misconfigured', 'The server sign-in session needs the app key: pass `appKey`. It trades sign-in codes, renews and ends sessions with it.');
+  // Refused at start, never on each request: a server that could seal no cookie or trade no code must not start quietly.
+  const sessionWanted = options.session !== undefined && (options.session as unknown) !== false && options.session !== null;
+  if (sessionWanted && appKey === null) {
+    throw new BridgeError('misconfigured', '[bridge] createBridgeServer: session mode needs the app key (appKey is empty). It trades sign-in codes, renews and ends sessions with it: pass `appKey`.');
   }
   const signInSession =
-    options.session === undefined || (options.session as unknown) === false || appKey === null
+    !sessionWanted || appKey === null
       ? null
       : createServerSession({
           issuer: options.issuer,
           appKey,
-          options: options.session === true ? {} : options.session,
+          options: options.session as ServerSessionOptions,
           fetch: fetchFn,
           endpoints: () => discovery.get(),
           check: (request) => check(request),

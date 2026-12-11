@@ -26,14 +26,14 @@ import { BridgeRefusal } from './require.js';
 import { appHash, MIN_SECRET_LENGTH, open, sameSecret, seal, sealKeys, type SealKey } from './session-seal.js';
 import type { Actor } from './index.js';
 
-/** Turns the server sign-in session on: `createBridgeServer({ appKey, session: true })`, or with these options. */
+/** Turns the server sign-in session on: `createBridgeServer({ appKey, session: { secret } })`. */
 export interface ServerSessionOptions {
   /**
-   * The secrets that seal the cookies, each at least 32 characters: the first seals, every one opens, so a new secret
-   * can be put first without signing everyone out. Keep them with the app key. @default derived from the app key (a new
-   * app key then signs everyone out once)
+   * The app's own secrets that seal the cookies, separate from the app key: at least one, each at least 32 characters.
+   * The first seals, every one opens, so a new secret can be put first without signing everyone out. Keep them in the
+   * server's secrets. Changing the app key does not touch them, so it signs nobody out. Required.
    */
-  readonly secret?: string | readonly string[];
+  readonly secret: string | readonly string[];
   /** Where the session routes are: `<base>/start`, `/callback`, `/token`, `/workspace`, `/sign-out`. @default '/auth/session' */
   readonly base?: string;
   /**
@@ -70,6 +70,13 @@ export interface SessionDeps {
 }
 
 export const DEFAULT_SESSION_BASE = '/auth/session';
+
+/** Why the session will not start without its own secret, and the fix. */
+export const NO_SECRET =
+  `[bridge] createBridgeServer: session mode needs a secret (session.secret is missing, empty or shorter than ${String(MIN_SECRET_LENGTH)} characters), so ` +
+  "the sign-in cookies could not be sealed. Pass `session: { secret: [...] }`: the app's own secrets, separate from the app key, at least one and " +
+  `each at least ${String(MIN_SECRET_LENGTH)} characters (for example 32 random bytes, base64), kept in the server's secrets. The first seals and every one opens, ` +
+  'so put a new one first to rotate without signing anyone out.';
 /** Starts allowed per client address and minute (Q10). */
 export const START_LIMIT = 10;
 const START_WINDOW_MS = 60_000;
@@ -78,8 +85,8 @@ const MAX_TRACKED_ADDRESSES = 10_000;
 const RENEW_MARGIN_S = 60;
 /** The access cookie never outlives this: the page and the server use 5-minute tokens. */
 const MAX_ACCESS_AGE_S = 300;
-/** The refresh cookie's life when Bridge does not say (G6): the default absolute end of an app-key session (Q9). */
-const DEFAULT_SESSION_AGE_S = 30 * 86_400;
+/** The absolute end of an app-key session at most (Q9), and the refresh cookie's life when Bridge does not say (G6). */
+export const MAX_SESSION_AGE_S = 30 * 86_400;
 const FLOW_AGE_S = 600;
 /** What every browser keeps of one cookie (name, value and attributes). */
 export const MAX_COOKIE_BYTES = 4096;
@@ -199,11 +206,12 @@ export function createServerSession(deps: SessionDeps) {
     }
     if (fixedOrigin.origin !== options.origin.replace(/\/$/, '')) throw new BridgeError('misconfigured', `session.origin is an origin only (scheme, host, port); got ${JSON.stringify(options.origin)}.`);
   }
-  const secrets = options.secret === undefined ? null : typeof options.secret === 'string' ? [options.secret] : [...options.secret];
-  if (secrets !== null && (secrets.length === 0 || secrets.some((secret) => typeof secret !== 'string' || secret.length < MIN_SECRET_LENGTH))) {
-    throw new BridgeError('misconfigured', `session.secret is a list of secrets of at least ${String(MIN_SECRET_LENGTH)} characters each; the first seals, all open.`);
+  const given = (options as { secret?: unknown }).secret;
+  const secrets = typeof given === 'string' ? [given] : Array.isArray(given) ? [...(given as unknown[])] : [];
+  if (secrets.length === 0 || secrets.some((secret) => typeof secret !== 'string' || secret.trim().length < MIN_SECRET_LENGTH)) {
+    throw new BridgeError('misconfigured', NO_SECRET);
   }
-  const keys: Promise<readonly SealKey[]> = sealKeys(secrets, deps.appKey);
+  const keys: Promise<readonly SealKey[]> = sealKeys(secrets as string[]);
   keys.catch(() => undefined);
 
   let hashed: { appId: string; hash: Promise<string> } | null = null;
@@ -238,10 +246,28 @@ export function createServerSession(deps: SessionDeps) {
     return [site.names.refresh, site.names.access].filter((name) => cookies.has(name)).map((name) => cookieLine(site, name, '', 0));
   }
 
+  // The absolute end is at most 30 days (Q9): an app may set a shorter one, never a longer one. A longer one Bridge
+  // reports is held to 30 days here, and said once.
+  let warnedLongEnd = false;
+  function refreshLife(given: number | undefined): number {
+    if (typeof given !== 'number' || !Number.isFinite(given) || given <= 0) return MAX_SESSION_AGE_S;
+    if (given > MAX_SESSION_AGE_S) {
+      if (!warnedLongEnd) {
+        warnedLongEnd = true;
+        const message = '[bridge] The session ends later than 30 days after sign-in; the refresh cookie is held to 30 days, the most a session lasts. Set the app\'s absolute session end to 30 days or less.';
+        // eslint-disable-next-line no-console
+        console.warn(message);
+        deps.log?.(message, { seconds: given });
+      }
+      return MAX_SESSION_AGE_S;
+    }
+    return given;
+  }
+
   async function sessionLines(site: Site, tokens: TokenAnswer, refreshToken: string | null): Promise<string[]> {
     const lines = [cookieLine(site, site.names.access, tokens.access_token, Math.min(tokens.expires_in, MAX_ACCESS_AGE_S))];
     if (refreshToken !== null) {
-      const life = typeof tokens.refresh_token_expires_in === 'number' && tokens.refresh_token_expires_in > 0 ? tokens.refresh_token_expires_in : DEFAULT_SESSION_AGE_S;
+      const life = refreshLife(tokens.refresh_token_expires_in);
       lines.unshift(cookieLine(site, site.names.refresh, await seal(await keys, site.names.refresh, deps.issuer, refreshToken), life));
     }
     // A browser drops a cookie over 4 KB without a word: that is a token-size issue at Bridge, never split here.
@@ -255,18 +281,29 @@ export function createServerSession(deps: SessionDeps) {
     return answered.body;
   }
 
-  // One refresh per refresh token at a time: a page's parallel requests rotate it once. Only while it is in flight: a
-  // token presented after that goes to Bridge, which alone decides whether it is a lost reply or a second holder (G2).
-  const refreshing = new Map<string, Promise<TokenAnswer>>();
+  // One renewal per session at a time in this process (single-flight per refresh cookie). Bridge keeps one live chain:
+  // of two renewals that race with the same refresh token, the later one retires the earlier one's new token, and that
+  // token, used later, ends the session. So every request that brings the same refresh token while a renewal is in
+  // flight gets that renewal's tokens. A workspace switch on the same token waits for the renewal in flight and goes on
+  // from its new refresh token. Only while in flight: a token presented after that goes to Bridge, which alone decides
+  // whether it is a lost reply or a second holder (G2). Across processes or serverless instances nothing is shared:
+  // there a losing reply that is never used is fine, as the previous token stays valid until its replacement is used.
+  const refreshing = new Map<string, { readonly workspace: string | undefined; readonly answer: Promise<TokenAnswer> }>();
   function refresh(endpoints: Endpoints, refreshToken: string, workspace?: string): Promise<TokenAnswer> {
-    const shareKey = `${workspace ?? ''}\u0000${refreshToken}`;
-    const inFlight = refreshing.get(shareKey);
-    if (inFlight !== undefined) return inFlight;
-    const made = tokenCall(endpoints, { grant_type: 'refresh_token', refresh_token: refreshToken, ...(workspace === undefined ? {} : { workspace }) }).finally(() => {
-      refreshing.delete(shareKey);
+    const inFlight = refreshing.get(refreshToken);
+    if (inFlight !== undefined) {
+      if (workspace === undefined || inFlight.workspace === workspace) return inFlight.answer;
+      // Another workspace: after the renewal in flight, from the refresh token it gave.
+      return inFlight.answer.then(
+        (renewed) => refresh(endpoints, renewed.refresh_token ?? refreshToken, workspace),
+        () => refresh(endpoints, refreshToken, workspace),
+      );
+    }
+    const answer = tokenCall(endpoints, { grant_type: 'refresh_token', refresh_token: refreshToken, ...(workspace === undefined ? {} : { workspace }) }).finally(() => {
+      if (refreshing.get(refreshToken)?.answer === answer) refreshing.delete(refreshToken);
     });
-    refreshing.set(shareKey, made);
-    return made;
+    refreshing.set(refreshToken, { workspace, answer });
+    return answer;
   }
 
   async function revoke(endpoints: Endpoints, refreshToken: string): Promise<void> {
@@ -578,7 +615,7 @@ export function createServerSession(deps: SessionDeps) {
     // A refresh cookie that does not open (tampered, another secret, issuer or cookie): no session, own cookies cleared.
     if (sealedRefresh !== undefined && opened === null) return ended(null);
     // Sealed with an older secret in the list: sealed again with the first.
-    const reseal = opened !== null && opened.keyIndex > 0 ? [cookieLine(site, site.names.refresh, await seal(await keys, site.names.refresh, deps.issuer, opened.plain), DEFAULT_SESSION_AGE_S)] : [];
+    const reseal = opened !== null && opened.keyIndex > 0 ? [cookieLine(site, site.names.refresh, await seal(await keys, site.names.refresh, deps.issuer, opened.plain), MAX_SESSION_AGE_S)] : [];
 
     if (access !== undefined && secondsLeft(access, Date.now()) > RENEW_MARGIN_S) {
       const result = await verified(access, reseal);
