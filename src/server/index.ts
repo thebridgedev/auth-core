@@ -33,6 +33,7 @@ import { assertLanesAtIssuer } from './lanes.js';
 import { requireCaller, type RequireOptions } from './require.js';
 import { passkeyFilesOf, type PasskeyFiles } from './passkey-files.js';
 import { canHoldConnection, liveRevocationNotices } from './revocation-notices.js';
+import { createServerSession, type ResolvedSession, type ServerSessionOptions } from './session.js';
 import { snapshotOf, type QuotaRead, type QuotaSnapshot } from '../quota.js';
 import {
   createCredentialVerifier,
@@ -135,6 +136,12 @@ export interface BridgeServerOptions {
    * so the app's command center shows the backend without anyone signing in. Information only: Bridge never decides on it.
    */
   readonly packages?: readonly { readonly name: string; readonly version: string }[];
+  /**
+   * Turns on the server sign-in session, for an app whose server builds pages: `true`, or {@link ServerSessionOptions}.
+   * The server signs the person in itself, keeps the refresh token sealed in a cookie the page cannot read, and gives
+   * the page only 5-minute access tokens. Needs `appKey`. See `server.session`.
+   */
+  readonly session?: ServerSessionOptions | true;
 }
 
 export interface VerifyOptions {
@@ -412,6 +419,23 @@ export function createBridgeServer(options: BridgeServerOptions) {
 
   const ready = setUp();
   ready.catch(() => undefined);
+
+  // The server sign-in session: off unless asked for, and then only with the app key.
+  if (options.session !== undefined && (options.session as unknown) !== false && appKey === null) {
+    throw new BridgeError('misconfigured', 'The server sign-in session needs the app key: pass `appKey`. It trades sign-in codes, renews and ends sessions with it.');
+  }
+  const signInSession =
+    options.session === undefined || (options.session as unknown) === false || appKey === null
+      ? null
+      : createServerSession({
+          issuer: options.issuer,
+          appKey,
+          options: options.session === true ? {} : options.session,
+          fetch: fetchFn,
+          endpoints: () => discovery.get(),
+          check: (request) => check(request),
+          log: options.log,
+        });
 
   /**
    * Checks the request's credential: `Authorization: Bearer <token>`, or `x-api-key: <key>`.
@@ -1051,6 +1075,21 @@ export function createBridgeServer(options: BridgeServerOptions) {
       const endpoints = await discovery.get();
       return passkeyFilesOf((await call<unknown>(fetchFn, endpoints.url(ROUTES.passkeyFiles), { method: 'GET' })).body);
     },
+    /**
+     * The server sign-in session (`createBridgeServer({ session })`). Off: both answer null.
+     *
+     * - `handle(request, address?)`: answers the session routes under `session.base` (`/auth/session/start`,
+     *   `/callback`, `/token`, `/workspace`, `/sign-out`) with a `Response`, or null for any other request. `address` is
+     *   the client's address, which sign-in starts are limited by (10 a minute).
+     * - `resolve(request)`: opens the session for one request: renews the access token when needed, checks it like any
+     *   bearer (signature, expiry, revocation list) and applies the cross-site rule for writes. Put its
+     *   `authorization` on the request before `require` and the flag reads, and its `setCookie` lines on the response.
+     *   Null when the request brings its own bearer or key (that one wins) or has no session cookie.
+     */
+    session: {
+      handle: (request: Request, address?: string): Promise<Response | null> => (signInSession === null ? Promise.resolve(null) : signInSession.handle(request, address)),
+      resolve: (request: Request): Promise<ResolvedSession | null> => (signInSession === null ? Promise.resolve(null) : signInSession.resolve(request)),
+    },
     /** How the revocation list is followed, for a health check. */
     status(): RevocationListStatus | null {
       return puller?.status() ?? null;
@@ -1086,6 +1125,7 @@ export { FlagSet } from '../flags.js';
 export { BridgeRefusal } from './require.js';
 export type { AppleAppSiteAssociation, AssetLink, PasskeyFiles } from './passkey-files.js';
 export type { RequireOptions } from './require.js';
+export type { ResolvedSession, ServerSessionOptions } from './session.js';
 export { DEFAULT_MANAGE_ROUTE, ENTITLEMENT_FLAG_PREFIX, entitlementFlag, isLimitReached, quotaExceededBody } from '../quota.js';
 export type { QuotaExceededBody, QuotaSnapshot } from '../quota.js';
 export type { LimitReached } from '../core/errors.js';
