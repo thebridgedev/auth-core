@@ -109,6 +109,19 @@ export interface SessionOptions {
   /** Makes the channel tabs talk on. @default BroadcastChannel when there is one */
   readonly channel?: ((name: string) => ChannelLike) | null;
   readonly now?: () => number;
+  /**
+   * Server session mode: the path of the app server's session routes (`/auth/session`). The access token comes from
+   * the app server's `token` route; no refresh token is held here, nothing is stored, and codes are never traded here.
+   * Null or absent: the browser holds the session itself.
+   */
+  readonly serverSession?: string | null;
+}
+
+/** What the app server's `token` and `workspace` routes answer. */
+interface ServerTokenAnswer {
+  readonly access_token: string;
+  readonly expires_in: number;
+  readonly workspace: string | null;
 }
 
 interface Stored {
@@ -130,6 +143,8 @@ type TabMessage =
 const REFRESH_MARGIN_MS = 60_000;
 const RETRY_MIN_MS = 5_000;
 const RETRY_MAX_MS = 60_000;
+/** How long a call to the app's own session route may take. */
+const SERVER_TIMEOUT_MS = 10_000;
 
 function signedOut(message = 'Nobody is signed in.'): BridgeError {
   return new BridgeError('signed-out', message, { status: 401 });
@@ -227,7 +242,12 @@ export class Session {
     return this.restoring;
   }
 
+  private get serverBase(): string | null {
+    return this.options.serverSession ?? null;
+  }
+
   private async doRestore(): Promise<void> {
+    if (this.serverBase !== null) return this.restoreFromServer();
     const stored = await this.read();
     if (stored === null) {
       this.store.set({ status: 'signed-out', reason: 'never-signed-in' });
@@ -290,6 +310,7 @@ export class Session {
     // Another tab refreshed while this one waited for the lock, and handed over its access token.
     if (options.workspace === undefined && !options.force && this.generation !== seen && this.accessFresh()) return;
     if (this.signingOut) throw signedOut('Signing out.');
+    if (this.serverBase !== null) return this.refreshFromServer(options);
     const endings = this.endings;
     const stored = await this.read();
     if (stored === null) {
@@ -329,6 +350,7 @@ export class Session {
 
   /** Trades an authorization code and its PKCE verifier for tokens: the last step of every sign-in. */
   async exchangeCode(code: string, verifier: string, redirectUri?: string): Promise<void> {
+    this.refuseInServerMode();
     const endings = this.endings;
     // A code made for a registered return is traded only with that same return (RFC 6749, 4.1.3).
     const answer = await this.tokenCall({ grant_type: 'authorization_code', code, code_verifier: verifier, ...(redirectUri === undefined ? {} : { redirect_uri: redirectUri }) });
@@ -340,6 +362,7 @@ export class Session {
    * Bridge's OAuth code (`authorization_pending`, `slow_down`, `access_denied`, `expired_token`) while it is not approved.
    */
   async exchangeDeviceCode(deviceCode: string): Promise<void> {
+    this.refuseInServerMode();
     const endings = this.endings;
     const answer = await this.tokenCall({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: deviceCode });
     await this.adoptUnlessEnded(answer, null, endings);
@@ -372,6 +395,15 @@ export class Session {
     // From here on, no refresh starts and no answer in flight is adopted.
     this.signingOut = true;
     this.endings += 1;
+    if (this.serverBase !== null) {
+      try {
+        await this.inflight?.catch(() => undefined);
+        await this.withLock(() => this.signOutAtServer());
+      } finally {
+        this.signingOut = false;
+      }
+      return;
+    }
     try {
       // After any refresh this tab or another has in flight, so its new refresh token is the one revoked.
       await this.inflight?.catch(() => undefined);
@@ -393,6 +425,86 @@ export class Session {
     } finally {
       this.signingOut = false;
     }
+  }
+
+  // Server session mode: the app server holds the session; this page holds only a 5-minute access token.
+
+  private refuseInServerMode(): void {
+    if (this.serverBase !== null) {
+      throw new BridgeError('misconfigured', "In server session mode the app's server trades the sign-in code: start the sign-in with the server's start route and sign in on its request (signIn.request.use(id)), or use Bridge's hosted page.");
+    }
+  }
+
+  private serverUrl(route: string): string {
+    const path = `${this.serverBase as string}/${route}`;
+    const origin = (globalThis as { location?: { origin?: unknown } }).location?.origin;
+    return typeof origin === 'string' && origin !== 'null' ? new URL(path, origin).toString() : path;
+  }
+
+  /** A call to the app server's session route: the JSON answer, or a `BridgeError` that says why not. */
+  private async serverCall<T>(route: string, body: Readonly<Record<string, unknown>> = {}): Promise<T> {
+    let response: Response;
+    try {
+      response = await this.options.fetch(this.serverUrl(route), {
+        method: 'POST',
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        credentials: 'same-origin',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(SERVER_TIMEOUT_MS),
+      });
+    } catch (cause) {
+      throw new BridgeError('network', "The app's server could not be reached for the session.", { cause });
+    }
+    const answer = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (response.ok && answer !== null) return answer as T;
+    const code = typeof answer?.['code'] === 'string' ? answer['code'] : null;
+    const message = typeof answer?.['message'] === 'string' ? answer['message'] : `The app's server answered ${String(response.status)} for the session.`;
+    if (response.status === 401 && code === 'insufficient_user_authentication') throw new BridgeError('reauthenticate', message, { status: 401, code });
+    if (response.status === 401) throw new BridgeError('signed-out', message, { status: 401, code });
+    if (response.status === 403 && code === 'cross-site') throw new BridgeError('misconfigured', message, { status: 403, code });
+    if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) throw new BridgeError(response.status === 403 ? 'forbidden' : 'invalid', message, { status: response.status, code });
+    throw new BridgeError('unavailable', message, { status: response.status, code });
+  }
+
+  private async restoreFromServer(): Promise<void> {
+    // A session the browser kept itself before server session mode is not carried over: its keys go.
+    await this.options.storage.remove(this.key);
+    try {
+      await this.refresh();
+    } catch (error) {
+      if (isBridgeError(error, 'signed-out')) return;
+      // The app's server could not answer: nothing is known here yet; try again.
+      this.events.emit('error', error);
+      this.scheduleRetry();
+    }
+  }
+
+  private async refreshFromServer(options: { readonly workspace?: string }): Promise<void> {
+    const endings = this.endings;
+    let answer: ServerTokenAnswer;
+    try {
+      answer = options.workspace === undefined ? await this.serverCall<ServerTokenAnswer>('token') : await this.serverCall<ServerTokenAnswer>('workspace', { workspace: options.workspace });
+    } catch (error) {
+      if (isBridgeError(error, 'signed-out')) this.endLocally(this.store.get().status === 'signed-in' ? 'session-ended' : 'never-signed-in', true);
+      throw error;
+    }
+    if (typeof answer.access_token !== 'string' || typeof answer.expires_in !== 'number') throw new BridgeError('unavailable', "The app's server gave a session answer this SDK cannot read.");
+    const tokens: TokenAnswer = { access_token: answer.access_token, expires_in: answer.expires_in, ...(typeof answer.workspace === 'string' ? { workspace: answer.workspace } : {}) };
+    await this.adoptUnlessEnded(tokens, null, endings);
+  }
+
+  private async signOutAtServer(): Promise<void> {
+    let ended = false;
+    let failure: unknown = null;
+    try {
+      ended = (await this.serverCall<{ ended?: unknown }>('sign-out'))['ended'] === true;
+    } catch (error) {
+      failure = error;
+    }
+    this.endLocally('signed-out', true);
+    // Signed out here either way; the page is told when the session may still be open at Bridge.
+    if (!ended) this.events.emit('error', new BridgeError('unavailable', 'Signed out here, but the session could not be ended at Bridge yet; the server keeps trying.', { ...(failure === null ? {} : { cause: failure }) }));
   }
 
   destroy(): void {

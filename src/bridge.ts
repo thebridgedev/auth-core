@@ -114,6 +114,14 @@ export interface BridgeOptions {
    * costs no extra request (those requests are preflighted for their token anyway).
    */
   readonly packages?: readonly { readonly name: string; readonly version: string }[];
+  /**
+   * Server session mode, for an app whose server builds pages and runs the server sign-in session
+   * (`createBridgeServer({ session })`): the page takes its 5-minute access tokens from the app server's same-origin
+   * `token` route instead of holding a refresh token, nothing is kept in `localStorage`, and sign-in codes are traded
+   * by the server, never here. `true` for the routes at `/auth/session`, or the path the server's `session.base` names.
+   * @default false
+   */
+  readonly serverSession?: boolean | string;
   /** For tests: Web Locks, or null for none. */
   readonly locks?: LockManagerLike | null;
   /** For tests: how tabs talk, or null for not at all. */
@@ -197,11 +205,16 @@ export function createBridge(options: BridgeOptions) {
   // A 402 for a workspace locked for payment, caught anywhere the SDK or `bridge.fetch` sees one, shows the lock at once.
   const watchedFetch = withTimeout(watchLock(fetchFn, (status) => gate.markLocked(status)), options.timeoutMs);
 
+  const serverSession = options.serverSession === true ? '/auth/session' : typeof options.serverSession === 'string' ? options.serverSession : null;
+  if (serverSession !== null && !/^\/[A-Za-z0-9._~\-/]*[A-Za-z0-9._~-]$/.test(serverSession)) {
+    throw new BridgeError('misconfigured', `serverSession is true, or the path of the server's session routes such as /auth/session; got ${JSON.stringify(options.serverSession)}.`);
+  }
   const session = new Session({
     issuer,
     endpoints,
     fetch: fetchFn,
     storage,
+    serverSession,
     ...(options.autoRefresh === undefined ? {} : { autoRefresh: options.autoRefresh }),
     ...(options.otherTabWorkspace === undefined ? {} : { otherTabWorkspace: options.otherTabWorkspace }),
     ...(options.locks === undefined ? {} : { locks: options.locks }),
