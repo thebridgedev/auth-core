@@ -14,7 +14,7 @@ const ORIGIN = 'https://bridge.test';
 const ISSUER = `${ORIGIN}/identity-access/apps/app-1`;
 const DAY = 86_400_000;
 
-const actor: Actor = { kind: 'person', id: 'usr-1', personId: 'usr-1', workspaceId: 'ws-1', sessionId: 'ses-1', appId: 'app-1', standing: 'active', email: null };
+const actor: Actor = { kind: 'person', id: 'usr-1', personId: 'usr-1', workspaceId: 'ws-1', sessionId: 'ses-1', appId: 'app-1', standing: 'active' };
 
 /** A Bridge that counts each report id once, as it does, and can be told to fail or refuse. */
 function fakeBridge() {

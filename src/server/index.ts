@@ -62,8 +62,11 @@ export interface Actor {
   readonly appId: string;
   /** The workspace's standing, such as `active`. A workspace that is not active can only be read: `check` refuses a person's writes there. */
   readonly standing: string | null;
-  /** The person's email, read from the verified token. Null when the token names none (a key, a job). */
-  readonly email: string | null;
+  /**
+   * The person's email, read from the verified token. auth-core always sets it, to null when the token names none (a
+   * key, a job). Optional so that an Actor built by hand (a test fake) needs none: readers treat a missing email like null.
+   */
+  readonly email?: string | null;
 }
 
 export interface BridgeServerOptions {

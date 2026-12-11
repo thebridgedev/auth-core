@@ -485,7 +485,7 @@ describe('server: a failed start-up is tried again, never kept', () => {
     expect(refused.ok).toBe(false);
     if (!refused.ok) expect([refused.error.kind, refused.error.status]).toEqual(['unavailable', 503]);
     expect((await server.flags.forRequest(withBearer(token))).enabled('reports')).toBe(false);
-    const actor = { kind: 'person', id: 'usr-alice', personId: 'usr-alice', workspaceId: 'ws-acme', sessionId: 'ses-1', appId: APP, standing: 'active', email: 'alice@acme.test' } as const;
+    const actor = { kind: 'person', id: 'usr-alice', personId: 'usr-alice', workspaceId: 'ws-acme', sessionId: 'ses-1', appId: APP, standing: 'active' } as const;
     server.usage.count(actor, 'api.calls');
     await server.usage.flush();
     expect(server.usage.pending()).toBe(1);
