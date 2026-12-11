@@ -355,10 +355,10 @@ The low-level checker is at `@nebulr-group/bridge-auth-core/verifier`.
 
 ### A sign-in session on your server
 
-For an app whose server builds pages (SvelteKit, Next.js, Angular SSR), the server can sign the person in itself and know who is asking on the very first request. Turn it on with `session`; it needs `appKey`:
+For an app whose server builds pages (SvelteKit, Next.js, Angular SSR), the server can sign the person in itself and know who is asking on the very first request. Turn it on with `session`; it needs `appKey` and the app's own `secret` list, and refuses to start without either:
 
 ```ts
-const bridge = createBridgeServer({ issuer, appKey, session: true });
+const bridge = createBridgeServer({ issuer, appKey, session: { secret: [sessionSecret] } });
 
 // Once per request, before anything else (the framework packages do this for you).
 export async function handle(request: Request, clientAddress: string) {
@@ -377,10 +377,12 @@ export async function handle(request: Request, clientAddress: string) {
 
 - **The routes.** `POST /auth/session/start` (`{ returnTo }`; answers `{ request, url }`: the sign-in request to run the steps on, and Bridge's hosted page for it), `GET /auth/session/callback` (Bridge sends the browser here with the code), `POST /auth/session/token` (`{ access_token, expires_in, workspace }` for the page's own calls to Bridge), `POST /auth/session/workspace` (`{ workspace }`), `POST /auth/session/sign-out` (`{ redirectTo }`; answers `{ ended, redirectTo }`). `session.base` moves them. Register `https://<your app>/auth/session/callback` as a sign-in return.
 - **What the browser holds.** Two cookies, both HttpOnly, Secure, SameSite=Lax and host-only, named with a short hash of the app id: `__Host-bridge-rt-<h>` holds the refresh token sealed (AES-256-GCM through Web Crypto, a new key for every value), and `__Host-bridge-at-<h>` holds the 5-minute access token as Bridge signed it. On `http://localhost` they are `bridge-rt-<h>` and `bridge-at-<h>`, without Secure; plain `http` on any other host is refused. Neither holds who the person is: that is read from the verified access token on every request.
-- **Every request is checked.** `resolve` renews the access token when it has less than a minute left (the refresh token rotates every time) and runs it through the same check as any bearer: signature, expiry and the revocation list. A session ended at Bridge, a removed member or a plan change is refused within seconds, and its cookies are cleared. Writes are strict by default, as for any bearer; pass `strict: true` to `require` on pages that show sensitive data.
+- **Every request is checked.** `resolve` renews the access token when it has less than a minute left (the refresh token rotates every time; requests of one session in one process share one renewal) and runs it through the same check as any bearer: signature, expiry and the revocation list. A session ended at Bridge, a removed member or a plan change is refused within seconds, and its cookies are cleared. Writes are strict by default, as for any bearer; pass `strict: true` to `require` on pages that show sensitive data.
 - **The request's own credential wins.** A request with `Authorization` or `x-api-key` is left alone, so backends and scripts are answered exactly as before.
 - **Cross-site.** The session routes, and any write that is known only by the cookies, need the app's own `Origin` (or `Sec-Fetch-Site: same-origin`); otherwise `403 cross-site`. `start` is limited to 10 a minute per client address (`429 too-many`).
-- **Secrets.** By default the cookies are sealed with a secret derived from the app key, so a new app key signs everyone out once. To rotate without that, pass `session: { secret: [newest, older] }` (each at least 32 characters): the first seals, all open.
+- **Secrets.** The cookies are sealed with the app's own `session.secret` list, separate from the app key: at least one entry, each at least 32 characters (for example 32 random bytes, base64). The first seals and every one opens, so put a new one first to rotate without signing anyone out. Changing the app key signs nobody out. Without it, `createBridgeServer` refuses to start (`[bridge] createBridgeServer: session mode needs a secret …`).
+- **The page.** `createBridge({ issuer, serverSession: true })` takes the page's 5-minute access tokens from `/auth/session/token` (or the path given instead of `true`), switches workspace and signs out through the server, keeps nothing in `localStorage`, and never trades a code.
+- **Lifetime.** The refresh cookie lives to the session's absolute end, at most 30 days; a longer end is held to 30 days and warned about once.
 - **Behind a proxy** that hides the public address, pass `session: { origin: 'https://app.example.com' }`.
 - **Edge runtimes.** The session uses only `fetch` and Web Crypto.
 

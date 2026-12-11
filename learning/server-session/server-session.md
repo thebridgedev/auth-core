@@ -19,8 +19,18 @@ The refresh token never reaches the page. The page gets only 5-minute access tok
 ```ts
 import { BridgeRefusal, createBridgeServer } from '@nebulr-group/bridge-auth-core/server';
 
-const bridge = createBridgeServer({ issuer: process.env.BRIDGE_ISSUER, appKey: process.env.BRIDGE_APP_KEY, session: true });
+const bridge = createBridgeServer({ issuer: process.env.BRIDGE_ISSUER, appKey: process.env.BRIDGE_APP_KEY, session: { secret: [sessionSecret] } });
 ```
+
+`session.secret` is the app's own list of secrets that seal the cookies, separate from the app key: at least one, each at least 32 characters (32 random bytes, base64, is a good one), kept in the server's secrets. Without it, or without the app key, `createBridgeServer` refuses to start with a `[bridge] …` message, so a server that could seal no cookie never runs quietly. (A framework package does this check when the app starts, never while it builds.)
+
+On the page, turn on server session mode in the browser client:
+
+```ts
+const bridge = createBridge({ issuer, serverSession: true }); // or the path of the routes, when session.base moved them
+```
+
+It takes the page's 5-minute access tokens from `POST /auth/session/token`, switches workspace through `/workspace` and signs out through `/sign-out`. It keeps nothing in `localStorage` (the keys of a session the browser kept itself before are removed), never trades a sign-in code, and tabs still share one session. When a sign-out could not reach Bridge, the page is signed out and an `error` event says the session may still be open there.
 
 Register `https://<your app>/auth/session/callback` as a sign-in return of the app (on `http://localhost` any port works for an app in Development mode).
 
@@ -81,16 +91,17 @@ Put the session state (never a token) into what the page is built with: the acto
 |---|---|---|
 | Name | `__Host-bridge-rt-<h>` | `__Host-bridge-at-<h>` |
 | Holds | The refresh token, sealed | The access token as Bridge signed it |
-| Lives | To the session's absolute end (30 days unless the app sets less) | As long as the token, at most 5 minutes |
+| Lives | To the session's absolute end: the app's own, at most 30 days. A longer one is held to 30 days, with one warning | As long as the token, at most 5 minutes |
 
 `<h>` is the first 8 hex characters of SHA-256 of the app id, so two apps on one host never touch each other's cookies. Both are HttpOnly, Secure, SameSite=Lax, Path=/ and host-only. On `http://localhost`, `127.0.0.1` and `[::1]` they drop the `__Host-` prefix and Secure; plain `http` on any other host refuses to start a session (`misconfigured`).
 
-Sealing is AES-256-GCM through Web Crypto, with a new key for every value (a random salt and HKDF), and is bound to the cookie's name and the issuer, so a value cannot be moved to another cookie or another Bridge environment. The secret comes from the app key by default; pass `session: { secret: [newest, older] }` to rotate without signing everyone out.
+Sealing is AES-256-GCM through Web Crypto, with a new key for every value (a random salt and HKDF), and is bound to the cookie's name and the issuer, so a value cannot be moved to another cookie or another Bridge environment. It uses only `session.secret`: put a new secret first (`[newest, older]`) to rotate without signing anyone out, and drop the old one once every session has been renewed (30 days at most). Changing the app key signs nobody out.
 
 ## Renewal and ending
 
 - The access token is renewed when it has less than a minute left. The refresh token is replaced at every renewal. If the answer with the new one is lost on the way to the browser, the previous one still works once, as long as the new one was never used; a refresh token used after its replacement ends the session (someone else has it).
-- Parallel requests from one page renew once.
+- One renewal per session at a time. Within one server process, every request of a session that arrives while its renewal is in flight gets that renewal's tokens, and a workspace switch waits for it. Bridge keeps one live chain: of two renewals that race with the same refresh token, the later one retires the earlier one's new token, and that token, used later, ends the session.
+- Across separate processes or serverless instances, renewals cannot be put in line in memory. There a race is still safe: the losing reply is never used (the browser keeps one cookie), and the previous refresh token stays valid until its replacement is used.
 - A session ended anywhere (sign out everywhere, "Not you?", an admin), a member removed from the workspace, or a plan change is on the app's revocation list: the next request is refused within about a second (Live) or ten seconds (polling), and the cookies are cleared.
 - While Bridge cannot be reached, reads are served from a revocation list up to 5 minutes old and writes from one up to 90 seconds old. An access token that needs renewing while Bridge cannot be reached answers `503`.
 
