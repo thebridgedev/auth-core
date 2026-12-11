@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.0.0-alpha.36] - 2026-12-11
+
+### Fixed
+
+- **A key keeps working after its workspace or the app changes plan (TBP-1321).** A `billing` entry on the revocation list (a workspace's or the whole app's new billing version) refused every key of that workspace for good: the key checked by Bridge's introspection carries no issue time, and a credential without one counted as older than every cutoff. Bridge itself accepts the key, since its Access Layer swaps a key for a new token when a billing cutoff refuses the old one. Now a key the issuer checks is not cut by `billing` entries; it carries no plan to renew. Everything else is as before: a person's token, and any token issued for a key, is still refused by the same entry until it is renewed; a key is still refused by a `key` entry, a personal key by a `person` entry for its maker, and every key of a workspace by a `workspace` entry (for example suspended or waiting to be deleted). The refusal and its message are unchanged.
+
 ## [1.0.0-alpha.35] - 2026-12-11
 
 ### Added

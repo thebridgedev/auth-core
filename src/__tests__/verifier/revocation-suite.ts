@@ -70,6 +70,8 @@ export function defineRevocationSuite(runtime: string): void {
     const introspection = fakeIntrospection({
       'k-app': { body: KEYS.app },
       'k-personal': { body: { ...KEYS.personal, iat: nowSeconds() - 3600 } },
+      // A workspace key as Bridge's introspection answers for it: no issue time (TBP-1321).
+      'k-workspace': { body: KEYS.serviceAccount },
     });
 
     beforeEach(async () => {
@@ -364,6 +366,60 @@ export function defineRevocationSuite(runtime: string): void {
         await list.revoke('billing', { kind: 'billing', scope: 'app', version: 3 });
         await revocations.sync();
         expect(await verifyToken(revocations, personClaims({ tid: 'ws-beta' }))).toBe('revoked');
+      });
+
+      it('TBP-1321: a key the issuer checks still works after its workspace or the app changes plan, as at Bridge', async () => {
+        await list.revoke('billing', { kind: 'billing', scope: 'workspace', id: 'ws-alpha', version: 8 });
+        await list.revoke('billing', { kind: 'billing', scope: 'app', version: 3 });
+        const revocations = puller();
+        const v = verifierWith(revocations);
+        // The workspace key carries no issue time, which counted as older than every cutoff.
+        expect(outcome(await v.verify({ type: 'key', value: 'k-workspace' }))).toBe('accepted');
+        expect(outcome(await v.verify({ type: 'key', value: 'k-personal' }))).toBe('accepted');
+        expect(outcome(await v.verify({ type: 'key', value: 'k-app' }))).toBe('accepted');
+      });
+
+      it("TBP-1321: the same plan change still refuses a person's token, and a key's token, until they are renewed", async () => {
+        await list.revoke('billing', { kind: 'billing', scope: 'workspace', id: 'ws-alpha', version: 8 });
+        const revocations = puller();
+        expect(await verifyToken(revocations, personClaims({ tid: 'ws-alpha' }))).toBe('revoked');
+        expect(await verifyToken(revocations, personClaims({ tid: 'ws-alpha' }), { issuedAt: null })).toBe('revoked');
+        expect(
+          await verifyToken(revocations, keyTokenClaims('service_account_key'), { subject: KEYS.serviceAccount.sub }),
+        ).toBe('revoked');
+        // Renewed after the change: accepted.
+        expect(await verifyToken(revocations, personClaims({ tid: 'ws-alpha' }), { issuedAt: nowSeconds() + 10 })).toBe('accepted');
+        await list.revoke('billing', { kind: 'billing', scope: 'app', version: 3 });
+        await revocations.sync();
+        expect(await verifyToken(revocations, personClaims({ tid: 'ws-beta' }))).toBe('revoked');
+      });
+
+      it('TBP-1321: a revoked key is still refused after a plan change', async () => {
+        await list.revoke('billing', { kind: 'billing', scope: 'workspace', id: 'ws-alpha', version: 8 });
+        await list.revoke('sessions', { kind: 'key', id: KEYS.serviceAccount.sub });
+        const revocations = puller();
+        const v = verifierWith(revocations);
+        expect(outcome(await v.verify({ type: 'key', value: 'k-workspace' }))).toBe('revoked');
+        expect(outcome(await v.verify({ type: 'key', value: 'k-personal' }))).toBe('accepted');
+      });
+
+      it("TBP-1321: a change to the workspace itself (suspended, waiting to be deleted, its sign-in rules) still refuses its keys", async () => {
+        await list.revoke('members', { kind: 'workspace', id: 'ws-alpha' });
+        const revocations = puller();
+        const v = verifierWith(revocations);
+        expect(outcome(await v.verify({ type: 'key', value: 'k-workspace' }))).toBe('revoked');
+        expect(outcome(await v.verify({ type: 'key', value: 'k-personal' }))).toBe('revoked');
+        // An app key belongs to no one workspace.
+        expect(outcome(await v.verify({ type: 'key', value: 'k-app' }))).toBe('accepted');
+      });
+
+      it("TBP-1321: a personal key whose maker lost access is still refused after a plan change", async () => {
+        await list.revoke('billing', { kind: 'billing', scope: 'workspace', id: 'ws-alpha', version: 8 });
+        await list.revoke('members', { kind: 'person', id: 'user-bob', workspace: 'ws-alpha' });
+        const revocations = puller();
+        const v = verifierWith(revocations);
+        expect(outcome(await v.verify({ type: 'key', value: 'k-personal' }))).toBe('revoked');
+        expect(outcome(await v.verify({ type: 'key', value: 'k-workspace' }))).toBe('accepted');
       });
 
       it('a change of ownership refuses no credential by itself, and reaches the listeners', async () => {
