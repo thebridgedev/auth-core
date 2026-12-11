@@ -1,5 +1,6 @@
 import { httpFetch } from './http.js';
 import { sharedDiscovery } from './bridge-discovery.js';
+import { decodeJwtPayload } from './token-utils.js';
 import type { Logger } from './logger.js';
 import type { ResolvedConfig, TokenSet } from './types.js';
 import type { FlagOffReason } from './flags/evaluator.js';
@@ -28,22 +29,39 @@ function readExplanation(evaluation: unknown): FlagOffExplanation | undefined {
 
 const CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 
+/**
+ * The workspace and member a token stands for, so a renewed token keeps the
+ * server's verdicts and another person or workspace does not. Null without one.
+ */
+function signedInAs(accessToken: string | undefined): string | null {
+  if (!accessToken) return null;
+  const claims = decodeJwtPayload(accessToken) as { tid?: unknown; mid?: unknown; sub?: unknown } | null;
+  if (!claims) return null;
+  const member = typeof claims.mid === 'string' ? claims.mid : typeof claims.sub === 'string' ? claims.sub : '';
+  const workspace = typeof claims.tid === 'string' ? claims.tid : '';
+  return member || workspace ? `${workspace} ${member}` : null;
+}
+
 export class FeatureFlagService {
   private cachedFlags: Record<string, boolean> = {};
   private cachedReasons: Record<string, FlagOffExplanation> = {};
   private lastFetchTime = 0;
+  /** Who the cache was evaluated for on Bridge 2027 (workspace and member); null otherwise. */
+  private serverVerdictFor: string | null = null;
 
   constructor(
     private readonly config: ResolvedConfig,
     private readonly getTokens: () => TokenSet | null,
     private readonly logger: Logger,
+    /** Called after every server answer that changed the cache. */
+    private readonly onLoaded: () => void = () => {},
   ) {}
 
   async loadAll(): Promise<Record<string, boolean>> {
     const tokens = this.getTokens();
     const accessToken = tokens?.accessToken;
     const url = `${this.config.apiBaseUrl}/cloud-views/flags/bulkEvaluate/${this.config.appId}`;
-    const { body, headers } = await this.credentials(accessToken);
+    const { body, headers, on2027 } = await this.credentials(accessToken);
 
     const data = await httpFetch<{
       flags: Array<{ flag: string; evaluation?: { enabled: boolean; reason?: string; feature?: string } }>;
@@ -61,6 +79,8 @@ export class FeatureFlagService {
     );
     this.cachedReasons = reasons;
     this.lastFetchTime = Date.now();
+    this.serverVerdictFor = on2027 ? signedInAs(accessToken) : null;
+    this.notifyLoaded();
     return { ...this.cachedFlags };
   }
 
@@ -80,6 +100,32 @@ export class FeatureFlagService {
 
   getCached(): Record<string, boolean> {
     return { ...this.cachedFlags };
+  }
+
+  /**
+   * The server's verdicts for the signed-in person, when they are the only true
+   * answer: on Bridge 2027, whose tokens carry no plan (the server resolves it),
+   * so a local evaluation of a plan rule against the token's claims is wrong.
+   * Null on today's bridge-api, when signed out, or when the cache was evaluated
+   * for another token (sign-out, another workspace), so callers keep evaluating
+   * locally there.
+   */
+  getServerVerdicts(): Record<string, { enabled: boolean; reason?: FlagOffExplanation['reason']; feature?: string }> | null {
+    const who = signedInAs(this.getTokens()?.accessToken);
+    if (!this.serverVerdictFor || !who || who !== this.serverVerdictFor) return null;
+    const out: Record<string, { enabled: boolean; reason?: FlagOffExplanation['reason']; feature?: string }> = {};
+    for (const [flag, enabled] of Object.entries(this.cachedFlags)) {
+      out[flag] = { enabled, ...(this.cachedReasons[flag] ?? {}) };
+    }
+    return out;
+  }
+
+  private notifyLoaded(): void {
+    try {
+      this.onLoaded();
+    } catch (err) {
+      this.logger.debug('[flags] a listener for loaded flags failed:', err);
+    }
   }
 
   /**
@@ -111,10 +157,12 @@ export class FeatureFlagService {
    * app's discovery document) takes it as `Authorization: Bearer` and refuses it
    * in the body; today's bridge-api reads it from the body only.
    */
-  private async credentials(accessToken: string | undefined): Promise<{ body: Record<string, unknown>; headers: Record<string, string> }> {
-    if (!accessToken) return { body: {}, headers: {} };
+  private async credentials(accessToken: string | undefined): Promise<{ body: Record<string, unknown>; headers: Record<string, string>; on2027: boolean }> {
+    if (!accessToken) return { body: {}, headers: {}, on2027: false };
     const on2027 = (await sharedDiscovery.get(this.config.apiBaseUrl, this.config.appId)) !== null;
-    return on2027 ? { body: {}, headers: { Authorization: `Bearer ${accessToken}` } } : { body: { accessToken }, headers: {} };
+    return on2027
+      ? { body: {}, headers: { Authorization: `Bearer ${accessToken}` }, on2027 }
+      : { body: { accessToken }, headers: {}, on2027 };
   }
 
   invalidate(): void {
@@ -137,6 +185,8 @@ export class FeatureFlagService {
       const explanation = this.cachedFlags[flag] ? undefined : readExplanation(data);
       if (explanation) this.cachedReasons[flag] = explanation;
       else delete this.cachedReasons[flag];
+      // A single answer only updates a verdict set already made for this token.
+      if (this.serverVerdictFor && this.serverVerdictFor === signedInAs(accessToken)) this.notifyLoaded();
       return data.enabled ?? false;
     } catch {
       return this.cachedFlags[flag] ?? false;

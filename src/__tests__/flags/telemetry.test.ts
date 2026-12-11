@@ -2,9 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BridgeFlags, type CachedFlag } from '../../flags/flag.js';
 import { TelemetryBatcher } from '../../flags/telemetry.js';
 
-const captureFetch = () => {
+// Telemetry reads the app's discovery document to tell Bridge 2027 from today's
+// bridge-api (TBP-1279 follow-up). `discovery` serves one for the listed origins;
+// those reads are not recorded in `calls`.
+const captureFetch = (discovery: Record<string, Record<string, unknown>> = {}) => {
   const calls: Array<{ url: string; init: any }> = [];
   const spy = vi.fn(async (url: string, init: any) => {
+    if (String(url).includes('/.well-known/openid-configuration')) {
+      const doc = discovery[String(url)];
+      return doc ? Response.json(doc) : new Response('', { status: 404 });
+    }
     calls.push({ url, init });
     return new Response(JSON.stringify({ accepted: 1, rejected: 0 }), { status: 202 });
   });
@@ -136,6 +143,44 @@ describe('TelemetryBatcher — eval coalescing', () => {
     await b.flush();
     expect(calls[0].init.headers['x-api-key']).toBe('test-key');
     expect(calls[0].init.headers['Content-Type']).toBe('application/json');
+  });
+
+  // Bridge 2027 takes today's flag telemetry only with the app's key and keeps none
+  // of it; a browser has only the app id, so it sends nothing (never an app id as x-api-key).
+  it('Bridge 2027: a browser (app id only) sends no telemetry at all', async () => {
+    const api = 'https://api.b2027.local';
+    const app = 'app2027';
+    const issuer = `${api}/identity-access/apps/${app}`;
+    const { calls } = captureFetch({
+      [`${issuer}/.well-known/openid-configuration`]: {
+        issuer,
+        jwks_uri: `${api}/v2/identity-access/apps/${app}/jwks.json`,
+        introspection_endpoint: `${api}/v2/identity-access/apps/${app}/introspect`,
+        bridge_access_token_audience: api,
+        bridge_app: app,
+      },
+    });
+    const b = new TelemetryBatcher({ ...CONFIG, apiBaseUrl: api, apiKey: app });
+    const bridge = new BridgeFlags();
+    bridge.hydrate([boolFlag()]);
+    b.attach(bridge);
+    bridge.flag('dark_mode', false);
+    bridge.flag('never_seen', false);
+    await b.flush();
+    expect(calls).toEqual([]);
+  });
+
+  it('keeps a key in x-api-key and never puts it in a discovery address', async () => {
+    const { spy, calls } = captureFetch();
+    const key = 'header.payload.signature';
+    const b = new TelemetryBatcher({ ...CONFIG, apiKey: key });
+    const bridge = new BridgeFlags();
+    bridge.hydrate([boolFlag()]);
+    b.attach(bridge);
+    bridge.flag('dark_mode', false);
+    await b.flush();
+    expect(calls[0].init.headers['x-api-key']).toBe(key);
+    expect(spy.mock.calls.some(([url]) => String(url).includes('openid-configuration'))).toBe(false);
   });
 });
 

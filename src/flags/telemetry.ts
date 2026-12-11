@@ -1,4 +1,5 @@
 import { legacyApiBase } from '../api-address.js';
+import { sharedDiscovery } from '../bridge-discovery.js';
 // SDK telemetry batcher (TBP-157).
 //
 // Wires the BridgeFlags hooks (`onEval`, `onDiscover`, `onIdentify`) to the
@@ -335,9 +336,25 @@ export class TelemetryBatcher {
     await this.post('/v1/flags/call-sites', { events });
   }
 
+  /**
+   * Whether this batcher reports nothing: a browser's, on Bridge 2027 (found by
+   * its discovery document, as the flag reads find it). Bridge 2027 takes today's
+   * flag telemetry only with the app's key, from the app's server, and keeps none
+   * of it (202, dropped); a browser has only the app id, which it refuses, and an
+   * app id must never travel as `x-api-key`. Only a plain app id is looked up: a
+   * key (a JWT or `bk.…`) is sent as today and never goes into a discovery address.
+   * Today's bridge-api: sent exactly as before.
+   */
+  private async reportsNothing(): Promise<boolean> {
+    const key = this.cfg.apiKey;
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(key)) return false;
+    return (await sharedDiscovery.get(this.cfg.apiBaseUrl, key)) !== null;
+  }
+
   private async post(path: string, body: unknown): Promise<void> {
     const url = `${this.cfg.apiBaseUrl}${path}`;
     try {
+      if (await this.reportsNothing()) return;
       await fetch(url, {
         method: 'POST',
         headers: {

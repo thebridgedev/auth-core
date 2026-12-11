@@ -450,6 +450,8 @@ export interface BridgeAuthEvents {
   'auth:error': Error;
   'auth:workspace-changed': TokenSet;
   'auth:session-stale': SessionStalePayload;
+  /** The server's flag answers were read again (see `getServerFeatureFlags()`). */
+  'flags:loaded': void;
 }
 
 export type BridgeAuthEventName = keyof BridgeAuthEvents;

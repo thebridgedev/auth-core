@@ -316,3 +316,36 @@ describe('flag reads carry the token where each Bridge takes it', () => {
     expect(JSON.parse(String(init.body))).toEqual({ accessToken: 'tok' });
   });
 });
+
+// Bridge 2027's tokens carry no plan: the server resolves it, so its bulk answer
+// is the only true one for a plan rule. Framework SDKs serve these verdicts.
+describe('the server\'s flag verdicts on Bridge 2027', () => {
+  const unsigned = (claims: Record<string, unknown>) =>
+    `${Buffer.from('{"alg":"none"}').toString('base64url')}.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.x`;
+  const bulk = { flags: [{ flag: 'paid-menus', evaluation: { enabled: true } }, { flag: 'beta', evaluation: { enabled: false, reason: 'plan', feature: 'beta' } }] };
+
+  it('Bridge 2027: the signed-in person\'s verdicts, kept across a renewed token, dropped for another workspace or when signed out', async () => {
+    let token: string | null = unsigned({ tid: 'w1', mid: 'm1', sub: 'u1', iat: 1 });
+    const service = new FeatureFlagService(configFor(API), () => (token ? { accessToken: token, refreshToken: 'r', idToken: 'i' } : null), silent, () => loaded++);
+    let loaded = 0;
+    fetchMock.mockImplementation(async (input: string | URL | Request) => (String(input) === DISCOVERY ? Response.json(doc()) : Response.json(bulk)));
+    expect(service.getServerVerdicts()).toBeNull();
+    await service.loadAll();
+    expect(loaded).toBe(1);
+    expect(service.getServerVerdicts()).toEqual({ 'paid-menus': { enabled: true }, beta: { enabled: false, reason: 'plan', feature: 'beta' } });
+    token = unsigned({ tid: 'w1', mid: 'm1', sub: 'u1', iat: 2 });
+    expect(service.getServerVerdicts()?.['paid-menus']).toEqual({ enabled: true });
+    token = unsigned({ tid: 'w2', mid: 'm9', sub: 'u1', iat: 3 });
+    expect(service.getServerVerdicts()).toBeNull();
+    token = null;
+    expect(service.getServerVerdicts()).toBeNull();
+  });
+
+  it('today\'s bridge-api: no verdicts, so the SDKs keep evaluating locally', async () => {
+    const service = new FeatureFlagService(configFor('https://legacy3.example.com'), () => ({ accessToken: unsigned({ tid: 'w1', sub: 'm1' }), refreshToken: 'r', idToken: 'i' }), silent);
+    fetchMock.mockImplementation(async (input: string | URL | Request) => (String(input).includes('openid-configuration') ? new Response('', { status: 404 }) : Response.json(bulk)));
+    await service.loadAll();
+    expect(service.getCached()['paid-menus']).toBe(true);
+    expect(service.getServerVerdicts()).toBeNull();
+  });
+});

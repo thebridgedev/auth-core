@@ -15,6 +15,7 @@ import { TokenManager } from './token-manager.js';
 import { httpFetch } from './http.js';
 import { getTenantId, decodeJwtPayload } from './token-utils.js';
 import type { AuthJwtClaims } from './flags/attribute-providers.js';
+import type { FlagOffReason } from './flags/evaluator.js';
 import { UsageReporter, type QueueStatus } from './usage/usage-reporter.js';
 import { reconcileQuotasAfterReport } from './billing/use-bridge.js';
 import type {
@@ -98,6 +99,7 @@ export class BridgeAuth {
       this.config,
       () => this.tokenManager.getTokens(),
       this.logger,
+      () => this.emitter.emit('flags:loaded', undefined),
     );
 
     this.planService = new PlanService(
@@ -584,6 +586,18 @@ export class BridgeAuth {
    */
   invalidateFeatureFlagCache(): void {
     this.featureFlags.invalidate();
+  }
+
+  /**
+   * The server's flag verdicts for the signed-in person on Bridge 2027, from the
+   * last `loadFeatureFlags()` / `isFeatureEnabled()` read; null on today's
+   * bridge-api, when signed out, or when they were read for another token.
+   * Bridge 2027's tokens carry no plan, so a framework SDK serves these instead
+   * of evaluating plan rules against the token's claims. `flags:loaded` fires
+   * after every read.
+   */
+  getServerFeatureFlags(): Record<string, { enabled: boolean; reason?: FlagOffReason; feature?: string }> | null {
+    return this.featureFlags.getServerVerdicts();
   }
 
   // --- App config ---
