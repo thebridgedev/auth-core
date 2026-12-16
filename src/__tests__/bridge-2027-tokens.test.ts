@@ -260,6 +260,40 @@ describe('sign-in link token from the address', () => {
     expect(replaced).toEqual([]);
   });
 
+  it('keeps the link the page opened with when the app\'s redirects drop it from the address', async () => {
+    // The page opens on the app's home page with the link; the package loads there.
+    stubWindow('', '#bridge=reset-password&token=r9');
+    vi.resetModules();
+    const fresh = await import('../magic-link-url.js');
+    // The app redirects to its sign-in page: the fragment is gone from the address.
+    const replaced = stubWindow('?redirectUri=%2Fadmin-main', '');
+    expect(fresh.takeEmailLinkToken('magic-link')).toBeNull();
+    expect(fresh.takeEmailLinkToken('reset-password')).toBe('r9');
+    // Read once only.
+    expect(fresh.takeEmailLinkToken('reset-password')).toBeNull();
+    expect(replaced).toEqual([]);
+  });
+
+  it('hands an invite link to the hosted page Bridge\'s discovery names', async () => {
+    const goTo: string[] = [];
+    vi.stubGlobal('window', { location: { pathname: '/', search: '', hash: '#bridge=invite&token=i1', replace: (url: string) => goTo.push(url) }, history: { replaceState: () => {} } });
+    vi.resetModules();
+    const fresh = await import('../magic-link-url.js');
+    fetchMock.mockImplementationOnce(async () =>
+      Response.json({
+        issuer: `${API}/identity-access/apps/${APP}`,
+        jwks_uri: `${API}/v2/identity-access/apps/${APP}/jwks.json`,
+        bridge_access_token_audience: API,
+        bridge_endpoints: { '2': { sign_in_page: `https://hosted.example.com/${APP}/` } },
+      }),
+    );
+    expect(await fresh.openInviteLink(API, APP)).toBe(true);
+    expect(goTo).toEqual([`https://hosted.example.com/${APP}/#bridge=invite&token=i1`]);
+    // No invite link: nothing happens.
+    (window.location as { hash: string }).hash = '';
+    expect(await fresh.openInviteLink(API, APP)).toBe(false);
+  });
+
   it('reads a password-reset link from the fragment and takes it off the address', () => {
     let replaced = stubWindow('?x=1', '#bridge=reset-password&token=r1');
     expect(takeEmailLinkToken('reset-password')).toBe('r1');

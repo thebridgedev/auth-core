@@ -23,6 +23,8 @@ export interface BridgeDiscovery {
   /** The audience the app's access tokens name: Bridge's API. */
   readonly bridge_access_token_audience: string;
   readonly bridge_app?: string;
+  /** Bridge's hosted sign-in page for this app (`bridge_endpoints['2'].sign_in_page`), when the app uses it. */
+  readonly sign_in_page?: string;
 }
 
 /** Bridge 2027 signs access and ID tokens with PS256 only. */
@@ -92,7 +94,22 @@ export function validDiscovery(doc: unknown, apiBaseUrl: string, appId: string):
     ...(typeof d.introspection_endpoint === 'string' ? { introspection_endpoint: d.introspection_endpoint } : {}),
     ...(typeof d.token_endpoint === 'string' ? { token_endpoint: d.token_endpoint } : {}),
     ...(typeof d.bridge_app === 'string' ? { bridge_app: d.bridge_app } : {}),
+    ...signInPageOf(d),
   };
+}
+
+/** The hosted page, from Bridge 2027's own endpoint list: an https address (http only on localhost). */
+function signInPageOf(d: Record<string, unknown>): { sign_in_page?: string } {
+  const endpoints = d.bridge_endpoints as Record<string, Record<string, unknown> | undefined> | undefined;
+  const page = endpoints?.['2']?.sign_in_page;
+  if (typeof page !== 'string') return {};
+  try {
+    const url = new URL(page);
+    const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+    return url.protocol === 'https:' || (local && url.protocol === 'http:') ? { sign_in_page: url.href } : {};
+  } catch {
+    return {};
+  }
 }
 
 const DISCOVERY_TTL_MS = 60 * 60 * 1000;

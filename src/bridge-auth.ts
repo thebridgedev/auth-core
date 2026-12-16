@@ -18,6 +18,7 @@ import type { AuthJwtClaims } from './flags/attribute-providers.js';
 import type { FlagOffReason } from './flags/evaluator.js';
 import { UsageReporter, type QueueStatus } from './usage/usage-reporter.js';
 import { reconcileQuotasAfterReport } from './billing/use-bridge.js';
+import { openInviteLink } from './magic-link-url.js';
 import type {
   AppConfig,
   AuthConfigResponse,
@@ -884,6 +885,16 @@ export class BridgeAuth {
       set: (metric: string, value: number) => reporter.set(metric, value),
       getQueueStatus: () => reporter.getQueueStatus(),
     };
+  }
+
+  // --- Email links ---
+
+  /**
+   * When the page was opened with Bridge 2027's invite link, hands it to Bridge's hosted
+   * page for this app, which accepts it. Answers whether the browser is on its way there.
+   */
+  openInviteLink(): Promise<boolean> {
+    return openInviteLink(this.config.apiBaseUrl, this.config.appId);
   }
 
   // --- Route guard ---
