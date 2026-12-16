@@ -13,6 +13,7 @@
 - **Flag answers for plan rules come from Bridge 2027.** Bridge 2027's tokens carry no plan: Bridge works it out. `getServerFeatureFlags()` returns the answers of the signed-in read that `loadFeatureFlags()` / `isFeatureEnabled()` already make, for the person and workspace they were read for, and `flags:loaded` fires after each read. Null on today's Bridge, so framework SDKs keep evaluating there as before.
 - **No flag telemetry from a browser on Bridge 2027.** Bridge 2027 takes today's flag telemetry only with the app's key and keeps none of it, so a browser, which has only the app id, sends none there. Today's Bridge, and a server with its key, send as before.
 - **Live updates connect the way Bridge 2027 asks.** The live connection opens as anonymous and the person's token goes only in each channel subscription. Bridge 2027 refuses a token in the connection header; channel names stay as today (`/app/<app>`, `/workspace/<workspace>`, `/user/<user>`).
+- **Password-reset links from Bridge 2027 are read.** Bridge 2027 emails the reset link as `#bridge=reset-password&token=…`. `takeEmailLinkToken('reset-password')` reads the token from the address and removes it, as `takeMagicLinkToken()` already does for sign-in links. Framework SDKs use it to open their set-password screen.
 
 ## [0.8.0] - 2026-09-30
 

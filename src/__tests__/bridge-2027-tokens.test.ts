@@ -207,7 +207,7 @@ describe('PKCE for device-bound steps (TBP-918)', () => {
 // ── Round 2 (TBP-918 end-to-end run) ─────────────────────────────────────────
 
 import { refreshThresholdMs } from '../token-utils.js';
-import { takeMagicLinkToken } from '../magic-link-url.js';
+import { takeMagicLinkToken, takeEmailLinkToken } from '../magic-link-url.js';
 import { isCurrentWorkspace } from '../workspace-match.js';
 import { DirectAuthService } from '../direct-auth.js';
 import { FeatureFlagService } from '../feature-flag-service.js';
@@ -257,6 +257,19 @@ describe('sign-in link token from the address', () => {
     expect(replaced).toEqual(['/login?x=1']);
     replaced = stubWindow('', '#other=1');
     expect(takeMagicLinkToken()).toBeNull();
+    expect(replaced).toEqual([]);
+  });
+
+  it('reads a password-reset link from the fragment and takes it off the address', () => {
+    let replaced = stubWindow('?x=1', '#bridge=reset-password&token=r1');
+    expect(takeEmailLinkToken('reset-password')).toBe('r1');
+    expect(replaced).toEqual(['/login?x=1']);
+    // A link of another kind is not taken, and the address stays as it is.
+    replaced = stubWindow('', '#bridge=magic-link&token=m1');
+    expect(takeEmailLinkToken('reset-password')).toBeNull();
+    expect(replaced).toEqual([]);
+    replaced = stubWindow('', '#bridge=reset-password');
+    expect(takeEmailLinkToken('reset-password')).toBeNull();
     expect(replaced).toEqual([]);
   });
 });
