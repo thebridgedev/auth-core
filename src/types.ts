@@ -483,3 +483,14 @@ export interface PasskeyRegistrationOptions {
 export interface PasskeyVerificationResult {
   verified: boolean;
 }
+
+/** A Bridge 2027 email-link step finished: tokens, or the next step Bridge asks for (`workspace`, `second_step`). */
+export type EmailLinkResult = { tokens: TokenSet; next?: undefined } | { tokens?: undefined; next: string };
+
+/** What an invite link is for (Bridge 2027 `invites/preview`); it never names the invited address. */
+export interface InvitePreview {
+  state: 'open' | 'revoked' | 'used' | 'expired';
+  workspace?: { name: string; logo?: string | null };
+  /** Whether the invited address already has an account (then: sign in, then accept). */
+  account?: boolean;
+}

@@ -25,6 +25,8 @@ import type {
   AuthResult,
   AuthState,
   BridgeAuthConfig,
+  EmailLinkResult,
+  InvitePreview,
   BridgeAuthEventName,
   BridgeAuthEvents,
   CheckoutSession,
@@ -389,6 +391,44 @@ export class BridgeAuth {
     this.stateManager.onAuthenticated();
     this.emitter.emit('auth:login', tokens);
     return tokens;
+  }
+
+  // --- Bridge 2027 email links: finishing a sign-up, accepting an invite ---
+
+  private signedIn(tokens: TokenSet): void {
+    this.tokenManager.setTokens(tokens);
+    this.stateManager.onAuthenticated();
+    this.emitter.emit('auth:login', tokens);
+  }
+
+  /** Finish a sign-up from its email link (`#bridge=verify-email`) with the chosen password; signs in. */
+  async finishSignUp(token: string, password: string): Promise<EmailLinkResult> {
+    const result = await this.directAuth.finishSignUp(token, password);
+    if (result.tokens) this.signedIn(result.tokens);
+    return result;
+  }
+
+  /** What an invite link is for: its workspace, and whether the invited address has an account. */
+  previewInvite(token: string): Promise<InvitePreview> {
+    return this.directAuth.previewInvite(token);
+  }
+
+  /**
+   * Accept an invite. Signed in: joins and moves to that workspace. Not signed in: makes the
+   * account with `details` (password, names) and signs in to that workspace.
+   */
+  async acceptInvite(token: string, details?: { password: string; firstName?: string; lastName?: string }): Promise<EmailLinkResult> {
+    const current = this.tokenManager.getTokens();
+    if (current?.accessToken) {
+      const joined = await this.directAuth.acceptInviteSignedIn(token, current.accessToken);
+      const target = (await this.directAuth.listWorkspaces(current.accessToken)).find((w) => w.tenant?.id === joined.workspace.id);
+      const tokens = await this.switchWorkspace(target?.id ?? joined.member.id);
+      return { tokens };
+    }
+    if (!details) throw new Error('Accepting an invite without an account needs a password.');
+    const result = await this.directAuth.acceptInviteAsNew(token, details);
+    if (result.tokens) this.signedIn(result.tokens);
+    return result;
   }
 
   // --- Signup ---

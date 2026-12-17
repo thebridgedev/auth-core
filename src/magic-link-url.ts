@@ -8,7 +8,7 @@ import { sharedDiscovery } from './bridge-discovery.js';
  * in the fragment, which never reaches a server. Null outside a browser, or when
  * the address carries no link of that kind (the address is then left alone).
  */
-export type EmailLinkKind = 'magic-link' | 'reset-password' | 'invite';
+export type EmailLinkKind = 'magic-link' | 'reset-password' | 'invite' | 'verify-email';
 
 /**
  * The email link the page opened with, kept from the moment this package loads.

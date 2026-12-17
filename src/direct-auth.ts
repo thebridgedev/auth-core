@@ -1,5 +1,5 @@
 import { httpFetch } from './http.js';
-import { pkceVerifier, startPkce } from './pkce.js';
+import { pkceVerifier, startPkce, type PkceFlow } from './pkce.js';
 import { sharedDiscovery } from './bridge-discovery.js';
 import type { Logger } from './logger.js';
 import type {
@@ -10,6 +10,8 @@ import type {
   PasskeyAuthOptions,
   PasskeyRegistrationOptions,
   PasskeyVerificationResult,
+  EmailLinkResult,
+  InvitePreview,
   ResolvedConfig,
   SignupResult,
   TokenSet,
@@ -172,11 +174,79 @@ export class DirectAuthService {
         lastName,
         appId: this.config.appId,
         mode: 'sdk',
+        // Bridge 2027 binds the sign-up to this device: the email's link is finished here (S256).
+        ...this.challenge('signup'),
         // TBP-36 — plan-specific signup links apply the plan at tenant creation.
         ...(options?.plan ? { plan: options.plan } : {}),
         ...(options?.currency ? { currency: options.currency } : {}),
         ...(options?.recurrenceInterval ? { recurrenceInterval: options.recurrenceInterval } : {}),
       },
+    }, this.logger);
+  }
+
+  // --- Bridge 2027 email-link steps (public /v2 routes; /legacy has none) ---
+
+  /** Bridge 2027's own routes for this app, from its discovery document. */
+  private async v2(): Promise<{ app: string; root: string }> {
+    const tokenEndpoint = (await sharedDiscovery.get(this.config.apiBaseUrl, this.config.appId))?.token_endpoint;
+    const at = tokenEndpoint?.indexOf('/v2/') ?? -1;
+    if (!tokenEndpoint || at < 0) throw new Error('Bridge names no Bridge 2027 routes for this app, so this email link cannot be finished here.');
+    return { app: tokenEndpoint.replace(/\/token$/, ''), root: tokenEndpoint.slice(0, at) };
+  }
+
+  /** Trade a Bridge 2027 code for tokens, with the verifier of the flow that asked for it. */
+  private async tradeCode(code: string, flow: 'signup' | 'invite'): Promise<TokenSet> {
+    const data = await httpFetch<DirectTokenResponse>(`${this.config.authBaseUrl}/token/code/${this.config.appId}`, {
+      method: 'POST',
+      body: { code, ...this.verifier(flow, true) },
+    }, this.logger);
+    return { accessToken: data.access_token, refreshToken: data.refresh_token, idToken: data.id_token };
+  }
+
+  /**
+   * The sign-up email's link (`#bridge=verify-email&token=…`), finished on the device that
+   * signed up, with the password chosen there. Tokens, or the next step Bridge asks for.
+   */
+  async finishSignUp(token: string, password: string): Promise<EmailLinkResult> {
+    const { app } = await this.v2();
+    const answer = await httpFetch<{ code?: string; next?: string }>(`${app}/sign-up/verify`, {
+      method: 'POST',
+      body: { token, password, ...this.verifier('signup') },
+    }, this.logger);
+    if (answer?.code) return { tokens: await this.tradeCode(answer.code, 'signup') };
+    return { next: answer?.next ?? 'unknown' };
+  }
+
+  /** What an invite link is for, before anything is accepted. */
+  async previewInvite(token: string): Promise<InvitePreview> {
+    const { app } = await this.v2();
+    return httpFetch<InvitePreview>(`${app}/invites/preview`, { method: 'POST', body: { token } }, this.logger);
+  }
+
+  /** A new person accepts an invite: their account is made and they are signed in to that workspace. */
+  async acceptInviteAsNew(token: string, details: { password: string; firstName?: string; lastName?: string }): Promise<EmailLinkResult> {
+    const { app } = await this.v2();
+    const answer = await httpFetch<{ code?: string; next?: string }>(`${app}/sign-up`, {
+      method: 'POST',
+      body: {
+        invite: token,
+        password: details.password,
+        ...(details.firstName ? { firstName: details.firstName } : {}),
+        ...(details.lastName ? { lastName: details.lastName } : {}),
+        ...this.challenge('invite'),
+      },
+    }, this.logger);
+    if (answer?.code) return { tokens: await this.tradeCode(answer.code, 'invite') };
+    return { next: answer?.next ?? 'unknown' };
+  }
+
+  /** Someone already signed in accepts an invite to another workspace. */
+  async acceptInviteSignedIn(token: string, accessToken: string): Promise<{ workspace: { id: string; name: string }; member: { id: string; role: string } }> {
+    const { root } = await this.v2();
+    return httpFetch(`${root}/v2/identity-access/invites/accept`, {
+      method: 'POST',
+      body: { token },
+      headers: { Authorization: `Bearer ${accessToken}` },
     }, this.logger);
   }
 
@@ -209,12 +279,12 @@ export class DirectAuthService {
     }, this.logger);
   }
 
-  private challenge(flow: 'magic-link' | 'passkey-setup'): { code_challenge: string; code_challenge_method: 'S256' } {
+  private challenge(flow: Exclude<PkceFlow, 'login'>): { code_challenge: string; code_challenge_method: 'S256' } {
     const { challenge, method } = startPkce(this.config.appId, flow);
     return { code_challenge: challenge, code_challenge_method: method };
   }
 
-  private verifier(flow: 'magic-link' | 'passkey-setup', use = false): { code_verifier?: string } {
+  private verifier(flow: Exclude<PkceFlow, 'login'>, use = false): { code_verifier?: string } {
     const verifier = pkceVerifier(this.config.appId, flow, use);
     return verifier ? { code_verifier: verifier } : {};
   }

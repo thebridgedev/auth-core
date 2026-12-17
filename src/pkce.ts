@@ -9,7 +9,7 @@
  * the URL builders can stay synchronous.
  */
 
-export type PkceFlow = 'login' | 'magic-link' | 'passkey-setup';
+export type PkceFlow = 'login' | 'magic-link' | 'passkey-setup' | 'signup' | 'invite';
 
 const PREFIX = 'bridge_pkce';
 const MAX_AGE_MS = 60 * 60 * 1000;

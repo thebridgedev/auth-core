@@ -47,6 +47,8 @@ export type {
   RouteRule,
   SessionStalePayload,
   SignupResult,
+  EmailLinkResult,
+  InvitePreview,
   SsoOptions,
   SsoResult,
   SubscriptionStatus,

@@ -396,3 +396,64 @@ describe('the server\'s flag verdicts on Bridge 2027', () => {
     expect(service.getServerVerdicts()).toBeNull();
   });
 });
+
+describe('sign-up and invite links on Bridge 2027', () => {
+  const V2 = `${API}/v2/identity-access/apps/${APP}`;
+  const bodyOf = (url: string) => {
+    const call = fetchMock.mock.calls.find(([u]) => String(u) === url) as [string, RequestInit] | undefined;
+    return call ? JSON.parse(String(call[1].body)) : undefined;
+  };
+  const answer = (routes: Record<string, unknown>) =>
+    fetchMock.mockImplementation(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url === DISCOVERY) return Response.json(doc());
+      return url in routes ? Response.json(routes[url]) : new Response('not found', { status: 404 });
+    });
+  const TOKENS = { access_token: 'a', refresh_token: 'r', id_token: 'i' };
+
+  it('sign-up carries an S256 challenge', async () => {
+    answer({ [`${API}/auth/signup`]: { success: true } });
+    await new DirectAuthService(configFor(API), silent).signup('a@b.c', 'A', 'B');
+    const body = bodyOf(`${API}/auth/signup`);
+    expect(body.code_challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(body.code_challenge_method).toBe('S256');
+  });
+
+  it('the sign-up link is finished with the same device\'s verifier and the password, then traded for tokens', async () => {
+    answer({ [`${API}/auth/signup`]: { success: true }, [`${V2}/sign-up/verify`]: { code: 'c1' }, [`${API}/auth/token/code/${APP}`]: TOKENS });
+    const direct = new DirectAuthService(configFor(API), silent);
+    await direct.signup('a@b.c', 'A', 'B');
+    const challenge = bodyOf(`${API}/auth/signup`).code_challenge;
+    const result = await direct.finishSignUp('t1', 'pw-123456');
+    const verify = bodyOf(`${V2}/sign-up/verify`);
+    expect(verify).toMatchObject({ token: 't1', password: 'pw-123456' });
+    expect(challengeOf(verify.code_verifier)).toBe(challenge);
+    expect(bodyOf(`${API}/auth/token/code/${APP}`)).toEqual({ code: 'c1', code_verifier: verify.code_verifier });
+    expect(result.tokens).toEqual({ accessToken: 'a', refreshToken: 'r', idToken: 'i' });
+  });
+
+  it('a next step is handed back, not tokens', async () => {
+    answer({ [`${V2}/sign-up/verify`]: { next: 'second_step', flow: 'f' } });
+    expect(await new DirectAuthService(configFor(API), silent).finishSignUp('t1', 'pw')).toEqual({ next: 'second_step' });
+  });
+
+  it('an invite is read, then accepted by a new person with a challenge, and signed in', async () => {
+    answer({ [`${V2}/invites/preview`]: { state: 'open', workspace: { name: 'Acme' }, account: false }, [`${V2}/sign-up`]: { code: 'c2' }, [`${API}/auth/token/code/${APP}`]: TOKENS });
+    const direct = new DirectAuthService(configFor(API), silent);
+    expect(await direct.previewInvite('inv')).toEqual({ state: 'open', workspace: { name: 'Acme' }, account: false });
+    const result = await direct.acceptInviteAsNew('inv', { password: 'pw-123456', firstName: 'A', lastName: 'B' });
+    const signUp = bodyOf(`${V2}/sign-up`);
+    expect(signUp).toMatchObject({ invite: 'inv', password: 'pw-123456', firstName: 'A', lastName: 'B', code_challenge_method: 'S256' });
+    const trade = bodyOf(`${API}/auth/token/code/${APP}`);
+    expect(challengeOf(trade.code_verifier)).toBe(signUp.code_challenge);
+    expect(result.tokens?.accessToken).toBe('a');
+  });
+
+  it('someone signed in accepts with their own token', async () => {
+    answer({ [`${API}/v2/identity-access/invites/accept`]: { workspace: { id: 'w2', name: 'B' }, member: { id: 'm2', role: 'VIEWER' } } });
+    const joined = await new DirectAuthService(configFor(API), silent).acceptInviteSignedIn('inv', 'at1');
+    expect(joined.workspace.id).toBe('w2');
+    const call = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/invites/accept')) as [string, RequestInit];
+    expect(new Headers(call[1].headers).get('authorization')).toBe('Bearer at1');
+  });
+});
