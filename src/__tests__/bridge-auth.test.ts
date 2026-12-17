@@ -602,6 +602,7 @@ describe('BridgeAuth', () => {
           name: 'Test User',
         },
       });
+      mockHttpFetch.mockResolvedValueOnce([]); // the workspace list (no multi_tenant claim)
 
       const profile = await auth.getProfile();
       expect(profile).toMatchObject({
@@ -609,6 +610,49 @@ describe('BridgeAuth', () => {
         username: 'testuser',
         email: 'test@test.com',
       });
+    });
+  });
+
+  describe('Profile: several workspaces on Bridge 2027', () => {
+    async function signedIn(claims: Record<string, unknown>) {
+      mockHttpFetch.mockResolvedValueOnce({ access_token: 'at', refresh_token: 'rt', id_token: makeJwt({ sub: 'u1', ...claims }) });
+      await auth.handleCallback('code');
+      mockJwtVerify.mockResolvedValue({ payload: { sub: 'u1', ...claims } });
+    }
+
+    it('reads the workspace list when the ID token has no multi_tenant', async () => {
+      await signedIn({});
+      mockHttpFetch.mockResolvedValueOnce([{ id: 'a' }, { id: 'b' }]);
+      expect((await auth.getProfile())?.multiTenantAccess).toBe(true);
+      expect(String(mockHttpFetch.mock.calls.at(-1)?.[0])).toContain('/token/workspace-list');
+    });
+
+    it('one workspace means no switching', async () => {
+      await signedIn({});
+      mockHttpFetch.mockResolvedValueOnce([{ id: 'a' }]);
+      expect((await auth.getProfile())?.multiTenantAccess).toBe(false);
+    });
+
+    it('asks once per access token', async () => {
+      await signedIn({});
+      mockHttpFetch.mockResolvedValueOnce([{ id: 'a' }, { id: 'b' }]);
+      await auth.getProfile();
+      const calls = mockHttpFetch.mock.calls.length;
+      expect((await auth.getProfile())?.multiTenantAccess).toBe(true);
+      expect(mockHttpFetch.mock.calls.length).toBe(calls);
+    });
+
+    it('keeps the claim when Bridge sends it, without asking', async () => {
+      await signedIn({ multi_tenant: true });
+      const calls = mockHttpFetch.mock.calls.length;
+      expect((await auth.getProfile())?.multiTenantAccess).toBe(true);
+      expect(mockHttpFetch.mock.calls.length).toBe(calls);
+    });
+
+    it('a list that cannot be read leaves it unknown', async () => {
+      await signedIn({});
+      mockHttpFetch.mockRejectedValueOnce(new Error('down'));
+      expect((await auth.getProfile())?.multiTenantAccess).toBeUndefined();
     });
   });
 

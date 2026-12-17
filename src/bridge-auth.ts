@@ -499,6 +499,24 @@ export class BridgeAuth {
 
   // --- Profile ---
 
+  /** One workspace-list read per access token; undefined when it can't be read. */
+  private workspaceCount: { accessToken: string; many: Promise<boolean | undefined> } | null = null;
+
+  private hasManyWorkspaces(accessToken: string): Promise<boolean | undefined> {
+    if (this.workspaceCount?.accessToken !== accessToken) {
+      // The profile never waits long on it: no answer in 5 s leaves it unknown.
+      const read = Promise.resolve()
+        .then(() => this.directAuth.listWorkspaces(accessToken))
+        .then((list) => (Array.isArray(list) ? list.length > 1 : undefined))
+        .catch(() => undefined);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const late = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), 5000); });
+      const many = Promise.race([read, late]).finally(() => clearTimeout(timer));
+      this.workspaceCount = { accessToken, many };
+    }
+    return this.workspaceCount.many;
+  }
+
   async getProfile(): Promise<Profile | null> {
     const tokens = this.tokenManager.getTokens();
     if (!tokens?.idToken) return null;
@@ -507,6 +525,11 @@ export class BridgeAuth {
     if (profile && !profile.tenant) {
       const tid = getTenantId(tokens.accessToken);
       if (tid) profile = { ...profile, tenant: { id: tid, name: '' } };
+    }
+    // Bridge 2027's ID token has no `multi_tenant` either: the workspace list says it.
+    if (profile && profile.multiTenantAccess === undefined) {
+      const many = await this.hasManyWorkspaces(tokens.accessToken);
+      if (many !== undefined) profile = { ...profile, multiTenantAccess: many };
     }
     this.emitter.emit('auth:profile', profile);
     return profile;
