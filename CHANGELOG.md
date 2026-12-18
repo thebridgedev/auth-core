@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.0.0-alpha.38] - 2026-12-18
+
 ### Added
 
 - **`signInMismatch(options, { hosted })`, type `SignInMismatch` (TBP-1354).** Says when the app's "Users sign in" setting and the code disagree, so a front end can show the developer a clear message instead of a generic "not available": `'hosted-page-off'` when the app is set to sign people in on Bridge's hosted page but that page is off for it, whatever the code says (no hand-over to that page can work); `'code-uses-hosted'` when the app is set to sign people in on its own pages but the code passes `hosted`; otherwise null, also when it cannot be told (an app from before the setting, or an older Bridge that does not say whether the hosted page is on). It only says so: `signsInOnHostedPage` and every other routing answer are unchanged, and nobody is sent anywhere else. `SignInOptions` gains `hosted` (`{ page, programs, start }`), the field sign-in-options already answers. Both names are in the naming table's "To add".
