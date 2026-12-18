@@ -437,6 +437,12 @@ export interface SignInOptions {
    */
   readonly signIn?: Omit<SignInPlace, 'returnPath'> & { readonly returnPath?: string };
   /**
+   * The app's use of Bridge's hosted page: `page`, whether its hosted page is on; `programs`, whether programs on the
+   * person's machine may sign in; `start`, where a sign-in on the hosted page starts, or null. Absent from an older
+   * Bridge. `signInMismatch` reads `page`.
+   */
+  readonly hosted?: { readonly page: boolean; readonly programs: boolean; readonly start: string | null };
+  /**
    * How an email proves the address: `code` (a six-digit code, typed here: `emailCode.request`, and sign-up
    * and forgot password answer a code step) or `link` (an email link, as before). Absent from an older Bridge: `link`.
    * Read it with `emailConfirmationOf`.
