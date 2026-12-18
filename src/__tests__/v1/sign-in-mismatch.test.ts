@@ -12,6 +12,10 @@ describe('the app\'s sign-in setting and the code disagree (TBP-1354)', () => {
     expect(signInMismatch({ signIn: onHosted, hosted: pageOff }, { hosted: false })).toBe('hosted-page-off');
   });
 
+  it('case 1 does not depend on the code: with `hosted` too, the hosted page is off', () => {
+    expect(signInMismatch({ signIn: onHosted, hosted: pageOff }, { hosted: true })).toBe('hosted-page-off');
+  });
+
   it('case 2: set to the app\'s own pages, the code sends people to the hosted page', () => {
     expect(signInMismatch({ signIn: inApp, hosted: pageOff }, { hosted: true })).toBe('code-uses-hosted');
     // Needs nothing from the server beyond the setting.

@@ -58,8 +58,8 @@ export function signsInOnHostedPage(options: Pick<SignInOptions, 'signIn'> | nul
 
 /**
  * How the app's "Users sign in" setting and the code disagree:
- * - `hosted-page-off`: the app is set to sign people in on Bridge's hosted page, but that page is off for it, and the
- *   code shows the sign-in pages in the app (no `hosted`).
+ * - `hosted-page-off`: the app is set to sign people in on Bridge's hosted page, but that page is off for it, whatever
+ *   the code says: no hand-over to that page can work.
  * - `code-uses-hosted`: the app is set to sign people in on its own pages, but the code sends them to Bridge's hosted
  *   page (`hosted`).
  */
@@ -81,8 +81,8 @@ function hostedPageOff(options: Pick<SignInOptions, 'hosted'> | null | undefined
 export function signInMismatch(options: Pick<SignInOptions, 'signIn' | 'hosted'> | null | undefined, code: { readonly hosted: boolean }): SignInMismatch | null {
   const place = signInPlaceOf(options);
   if (place === null) return null;
+  if (place.location === 'hosted' && hostedPageOff(options)) return 'hosted-page-off';
   if (place.location === 'app' && code.hosted) return 'code-uses-hosted';
-  if (place.location === 'hosted' && !code.hosted && hostedPageOff(options)) return 'hosted-page-off';
   return null;
 }
 
