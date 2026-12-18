@@ -73,6 +73,8 @@ export interface StandInOptions {
   readonly reportedLifetimeS?: number;
   /** Whether Bridge lists a hosted sign-in page. @default true */
   readonly hostedPage?: boolean;
+  /** The app's registered sign-in returns; any other `redirect_uri` is refused as Bridge does. @default every return */
+  readonly returns?: readonly string[];
 }
 
 const hash = (value: string) => createHash('sha256').update(value).digest('base64url');
@@ -177,6 +179,7 @@ export async function sessionStandIn(standIn: StandInOptions = {}) {
 
     if (path.endsWith('/sign-in-requests')) {
       if (body['code_challenge_method'] !== 'S256' || typeof body['code_challenge'] !== 'string' || typeof body['redirect_uri'] !== 'string') return oauth(400, 'invalid_request');
+      if (standIn.returns !== undefined && !standIn.returns.includes(body['redirect_uri'])) return oauth(400, 'invalid_request', "redirect_uri is not one of the app's registered sign-in returns.");
       const id = `req-${token().slice(0, 12)}`;
       requests.set(id, { challenge: body['code_challenge'], redirectUri: body['redirect_uri'], state: String(body['state'] ?? ''), byAppKey: byKey });
       return Response.json({ request: id }, { status: 201 });

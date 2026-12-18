@@ -412,6 +412,17 @@ describe('server session: the routes', () => {
     expect(Object.keys(JSON.parse(text) as object).sort()).toEqual(['request', 'url']);
   });
 
+  it('start refused by Bridge (an unregistered return) says what to fix, never that Bridge cannot be reached', async () => {
+    const logged: string[] = [];
+    const { server } = await setUp({ log: (message: string) => logged.push(message) }, { returns: [`${APP_ORIGIN}/auth/callback`] });
+    const started = (await server.session.handle(requestTo('/auth/session/start', null, { method: 'POST', body: {} }), { address: '203.0.113.7' }))!;
+    expect(started.status).toBe(500);
+    const text = await started.text();
+    expect(text).not.toContain('cannot be reached');
+    expect(text).toContain(`Register ${APP_ORIGIN}/auth/session/callback as a sign-in return`);
+    expect(logged.join('\n')).toContain(`Register ${APP_ORIGIN}/auth/session/callback as a sign-in return`);
+  });
+
   it('only the session routes are answered, each with its one method', async () => {
     const { server } = await setUp();
     expect(await server.session.handle(requestTo('/dashboard', null))).toBeNull();
