@@ -403,6 +403,14 @@ export function createServerSession(deps: SessionDeps) {
       });
       requestId = started.body?.request;
     } catch (error) {
+      // Bridge answered and refused: the app's settings, which the developer fixes, never "cannot be reached".
+      if (isBridgeError(error) && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429) {
+        const callback = `${site.origin}${base}/callback`;
+        const fix = error.code === 'invalid_request' && error.message.includes('redirect_uri') ? ` Register ${callback} as a sign-in return in the app's settings in Bridge.` : '';
+        const message = `Bridge refused the sign-in request: ${error.message}${fix}`;
+        (deps.log ?? console.warn)(`[bridge] ${message}`);
+        return refused(refusal(500, 'misconfigured', message));
+      }
       return bridgeRefused(error);
     }
     if (typeof requestId !== 'string' || requestId === '') return refused(unavailable('Bridge did not answer the sign-in request.'));
