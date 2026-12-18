@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.0.0-alpha.39] - 2026-12-18
+
 ### Fixed
 - Server sign-in session: when Bridge refuses the sign-in request (for example an unregistered sign-in return), `/auth/session/start` answers 500 `misconfigured` with Bridge's reason and what to fix, and says so in the server log, instead of 503 "Bridge cannot be reached" (TBP-1355).
 
