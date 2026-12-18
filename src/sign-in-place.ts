@@ -57,6 +57,36 @@ export function signsInOnHostedPage(options: Pick<SignInOptions, 'signIn'> | nul
 }
 
 /**
+ * How the app's "Users sign in" setting and the code disagree:
+ * - `hosted-page-off`: the app is set to sign people in on Bridge's hosted page, but that page is off for it, and the
+ *   code shows the sign-in pages in the app (no `hosted`).
+ * - `code-uses-hosted`: the app is set to sign people in on its own pages, but the code sends them to Bridge's hosted
+ *   page (`hosted`).
+ */
+export type SignInMismatch = 'hosted-page-off' | 'code-uses-hosted';
+
+/**
+ * Whether Bridge says the app's hosted page is off. The one place that reads the server's field (`hosted.page`), so a
+ * rename is one line. Missing (an older Bridge) is unknown: not off.
+ */
+function hostedPageOff(options: Pick<SignInOptions, 'hosted'> | null | undefined): boolean {
+  return options?.hosted?.page === false;
+}
+
+/**
+ * Whether the app's "Users sign in" setting and the code disagree, for a developer message on the sign-in page; null
+ * when they agree or it cannot be told (an app from before the setting, an older Bridge). `code.hosted`: the code passes
+ * the `hosted` option. Only says so: where people are sent stays `signsInOnHostedPage`'s answer.
+ */
+export function signInMismatch(options: Pick<SignInOptions, 'signIn' | 'hosted'> | null | undefined, code: { readonly hosted: boolean }): SignInMismatch | null {
+  const place = signInPlaceOf(options);
+  if (place === null) return null;
+  if (place.location === 'app' && code.hosted) return 'code-uses-hosted';
+  if (place.location === 'hosted' && !code.hosted && hostedPageOff(options)) return 'hosted-page-off';
+  return null;
+}
+
+/**
  * Where a user lands after signing out: Bridge's hosted page when the app's users sign in there; otherwise `fallback`
  * (the app's own choice, such as its home page).
  */

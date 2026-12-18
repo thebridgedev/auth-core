@@ -17,7 +17,7 @@ export { createBridge } from './bridge.js';
 export type { Bridge, BridgeEvents, BridgeOptions } from './bridge.js';
 
 export { BridgeError, checkoutSetupProblem, fieldProblems, isBridgeError, managedByProvider, waitMinutes, codeRefusal, isPasswordChangeRequired, isPasswordExpired, needsUserVerification, passkeyHandOver, socialRefusal } from './core/errors.js';
-export { hostedPageRedirect, signedOutTarget, signInPlaceOf, signsInOnHostedPage, type SignInPlace } from './sign-in-place.js';
+export { hostedPageRedirect, signedOutTarget, signInMismatch, signInPlaceOf, signsInOnHostedPage, type SignInMismatch, type SignInPlace } from './sign-in-place.js';
 export type { BridgeErrorKind, LimitReached, Problem } from './core/errors.js';
 export { API_VERSION } from './core/routes.js';
 export type { IssuerMetadata } from './core/discovery.js';
