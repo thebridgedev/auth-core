@@ -27,7 +27,7 @@ import { BridgeError } from '../core/errors.js';
 import { call, platformFetch, withClientHeader, withTimeout, withoutRedirects, type Fetch } from '../core/http.js';
 import { REVOCATION_LANES, ROUTES } from '../core/routes.js';
 import { randomId } from '../core/util.js';
-import { fallbackType, FlagSet, resultsOf, type Hint } from '../flags.js';
+import { appHintsOf, fallbackType, FlagSet, resultsOf, type Hint } from '../flags.js';
 import { clientHeaderValue, type PackageSeen } from '../core/packages.js';
 import { assertLanesAtIssuer } from './lanes.js';
 import { requireCaller, type RequireOptions } from './require.js';
@@ -524,6 +524,16 @@ export function createBridgeServer(options: BridgeServerOptions) {
     return { ok: true, actor, flags };
   }
 
+  // App hints never carry Bridge's own facts (keys starting with `bridge:`): left out, said once per process.
+  let toldBridgeFacts = false;
+  const appHints = (hints: Readonly<Record<string, Hint>>): Readonly<Record<string, Hint>> =>
+    appHintsOf(hints, (message) => {
+      if (toldBridgeFacts) return;
+      toldBridgeFacts = true;
+      if (options.log !== undefined) options.log(message);
+      else console.warn(message);
+    });
+
   /** Bridge's flag results for a person's token. Throws when Bridge cannot answer. */
   async function readFlags(credential: FlagCredential, hints: Readonly<Record<string, Hint>>): Promise<FlagSet> {
     const endpoints = await discovery.get();
@@ -899,8 +909,9 @@ export function createBridgeServer(options: BridgeServerOptions) {
        * A request with neither gets an empty set, as does one Bridge refuses
        * or cannot answer: every flag gives its fallback.
        */
-      async forRequest(request: RequestLike, hints: Readonly<Record<string, Hint>> = {}, forOptions: { readonly workspace?: string } = {}): Promise<FlagSet> {
+      async forRequest(request: RequestLike, given: Readonly<Record<string, Hint>> = {}, forOptions: { readonly workspace?: string } = {}): Promise<FlagSet> {
         const { workspace } = forOptions;
+        const hints = appHints(given);
         if (workspace !== undefined && !WORKSPACE_ID.test(workspace)) throw new BridgeError('invalid', `"${workspace}" is not a workspace id.`);
         const token = bearerOf(request.headers);
         const apiKey = token === null ? keyOf(request.headers) : null;
@@ -944,7 +955,8 @@ export function createBridgeServer(options: BridgeServerOptions) {
        * An answer is kept for `workspaceReadsTtlMs` per workspace and hints.
        * Needs the app key.
        */
-      async forWorkspace(workspace: string, hints: Readonly<Record<string, Hint>> = {}): Promise<FlagSet> {
+      async forWorkspace(workspace: string, given: Readonly<Record<string, Hint>> = {}): Promise<FlagSet> {
+        const hints = appHints(given);
         const apiKey = appKeyFor("Reading a workspace's flags");
         const named = namedWorkspace(workspace);
         const cacheKey = JSON.stringify(['flags', named, Object.entries(hints).sort(([a], [b]) => (a < b ? -1 : 1))]);
@@ -959,7 +971,7 @@ export function createBridgeServer(options: BridgeServerOptions) {
       },
       async forVisitor(hints: Readonly<Record<string, Hint>> = {}): Promise<FlagSet> {
         try {
-          return await readVisitorFlags(hints);
+          return await readVisitorFlags(appHints(hints));
         } catch (error) {
           options.log?.('Visitor flag results could not be read; every flag gives its fallback.', { error: error instanceof Error ? error.message : String(error) });
           return new FlagSet();

@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [1.0.0-alpha.41] - 2026-12-23
+
+### Added
+
+- **Hints that reach route rules (TBP-1368).** `createBridge({ hints })` takes the app's hints for flag rules: fixed values, or a function `({ workspace }) => hints` (or a promise of them), `workspace` being `{ id }`, or null for a visitor or a person with no workspace. The function is called before the first flag load, so the first load already carries its answer (no load without hints first), and again for every other person or workspace: a sign-in, a workspace switch. The old workspace's hints are dropped the moment it changes, and the new one is never read with them. Fixed hints go with the first load too. `hintsTimeoutMs` (default 2000) limits how long the function may take: a function that throws or answers later fails closed, so flags are read without the app's hints for that load (a flag whose rule needs one stays off) with a `[bridge]` warning (once per client), and the function is asked again at the next load.
+- **`flags.forRoutes()`** → `FlagSet`: the results route rules read: app hints only. Read-only; it ignores `setHints`. It exists so that a page's own hints (`setHints`) can never change a route decision. While the page has given none, it is the same answer as every other read (one request); while it has, each load asks Bridge twice, once for the app's hints alone and once with the page's over them.
+
+### Changed
+
+- **`flags.setHints` is now the page's layer over the app's hints.** Bridge reads both, the page's winning on the same key; each call replaces the page's layer only, and route rules (`forRoutes()`) never read it. Without `createBridge({ hints })` nothing changes.
+- **App hints never carry Bridge's own facts.** A key starting with `bridge:` (a plan feature, for instance, which Bridge works out itself) is left out of every hint the app gives, in the browser (`createBridge({ hints })`, `setHints`) and on the server (`flags.forRequest`, `forVisitor`, `forWorkspace`), with one `[bridge]` warning per client. Before, such a key was sent.
+
 ### Fixed
 
 - **The integration prompt says again that app code never reads the plan to decide (TBP-1367).** `mcp/integration-prompt.md` lost that clause in 1.0.0-alpha.40, when its gate rule was rewritten for the role and privileges. Docs only.

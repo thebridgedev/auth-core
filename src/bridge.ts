@@ -8,7 +8,7 @@ import { defaultStorage, type BridgeStorage } from './core/storage.js';
 import { originOf, secureUrl } from './core/urls.js';
 import { Emitter, type Readable } from './core/util.js';
 import { createEntitlements } from './entitlements.js';
-import { Flags } from './flags.js';
+import { Flags, type AppHints } from './flags.js';
 import type { QuotaSnapshot } from './quota.js';
 import { Live, MANY_CHANGED, type LiveNotice, type LiveOptions, type LiveStatus } from './live.js';
 import { QuotaStore } from './quota-store.js';
@@ -89,6 +89,20 @@ export interface BridgeOptions {
   readonly live?: LiveOptions | false;
   /** Fetch flag results as soon as the SDK is ready. @default true */
   readonly loadFlags?: boolean;
+  /**
+   * The app's hints for flag rules, route rules included: facts such as "this workspace is in the beta". Fixed values,
+   * or a function `({ workspace }) => hints` (or a promise of them) that is called before the first flag load, so the
+   * first load already carries them, and again for every other person or workspace (a sign-in, a workspace switch).
+   * `workspace` is null for a visitor and for a person with no workspace. The hints of the workspace before are dropped
+   * the moment it changes, never used for the next one. A function that throws, or takes longer than
+   * `hintsTimeoutMs`, gives no hints for that load (a flag whose rule needs one stays off), with a `[bridge]` warning once per client.
+   * Keys starting with `bridge:` are Bridge's own facts and are left out. A visitor can change anything a page sends, so
+   * a route that protects data is decided on the server with the server's hints; who the person is always comes from
+   * their token, never a hint. `flags.setHints` adds a page's own hints over these; route rules never read those.
+   */
+  readonly hints?: AppHints;
+  /** How long a `hints` function may take before flags are read without the app's hints. @default 2000 */
+  readonly hintsTimeoutMs?: number;
   /**
    * The page a payer comes back to after checkout or the billing portal, such as the app's subscription page: sent with
    * `billing.choosePlan` and `billing.portal`. Bridge takes it only on one of the app's registered browser origins, and an
@@ -220,7 +234,11 @@ export function createBridge(options: BridgeOptions) {
     ...(options.locks === undefined ? {} : { locks: options.locks }),
     ...(options.tabChannel === undefined ? {} : { channel: options.tabChannel }),
   });
-  const flags = new Flags({ issuer, endpoints, fetch: watchedFetch, storage, session, onError });
+  const hintsTimeoutMs = options.hintsTimeoutMs;
+  if (hintsTimeoutMs !== undefined && !(Number.isFinite(hintsTimeoutMs) && hintsTimeoutMs > 0)) throw new BridgeError('misconfigured', `hintsTimeoutMs is a number of milliseconds above 0; got ${String(hintsTimeoutMs)}.`);
+  const hints = options.hints;
+  if (hints !== undefined && typeof hints !== 'function' && (typeof hints !== 'object' || hints === null || Array.isArray(hints))) throw new BridgeError('misconfigured', 'hints is an object of hint values, or a function ({ workspace }) => hints.');
+  const flags = new Flags({ issuer, endpoints, fetch: watchedFetch, storage, session, onError, ...(hints === undefined ? {} : { hints }), ...(hintsTimeoutMs === undefined ? {} : { hintsTimeoutMs }) });
   const live = new Live({ endpoints, fetch: fetchFn, session, onError }, options.live === false ? { enabled: false } : (options.live ?? {}));
   const language = typeof options.language === 'function' ? options.language : () => options.language as string | undefined;
   const flows = createSignIn({ issuer, endpoints, fetch: fetchFn, signUpStorage: options.signUpStorage ?? storage, session, ceremonies: options.webauthn ?? browserCeremonies(), language, ...(options.linkAddress === undefined ? {} : { linkAddress: options.linkAddress }) });
