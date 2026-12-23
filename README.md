@@ -182,7 +182,7 @@ await bridge.workspaces.switch(workspaceId); // every tab follows
 - A hidden tab does not keep a session alive. It refreshes when it is looked at again.
 - When The Bridge cannot be reached, the session is kept and refreshed later. When the session ended (it expired, or was ended elsewhere), you get `signed-out` with the reason `session-ended`. When The Bridge refuses to renew it because the person was removed from the workspace or suspended, the reason is `access-removed`: ask them to sign in again. When it refuses because the workspace now asks for a second step the session did not give, the reason is `second-step-required`: ask them to sign in again, and the sign-in asks for the second step or to set one up.
 - Signing out always wins: a refresh still in flight in any tab is dropped, never adopted.
-- **Role and privileges.** `session.workspace` is `{ id, standing, role, privileges }`: `role` (`string | null`) and `privileges` (`readonly string[]`) are the signed-in person's in that workspace, read from the access token. They are read again at every renewal and workspace switch, and kept across a reload, so a change made in The Bridge shows at the next token renewal (minutes), not at once. Without a workspace, `workspace` is null. They are for display and your own choices; feature flags stay the recommended gate, and on the page they are never a security check, because the server always checks again.
+- **Role and privileges.** `session.workspace` is `{ id, standing, role, privileges }`: `role` (`string | null`) and `privileges` (`readonly string[]`) are the signed-in person's in that workspace, read from the access token. They are read again at every renewal and workspace switch, and kept across a reload, so a change made in The Bridge shows at the next token renewal (minutes), not at once. Without a workspace, `workspace` is null. They are for display and your own choices; feature flags stay the recommended gate, and on the page they are never a security check: your server must check again (with a flag or the server Actor's privileges).
 
 Events: `ready`, `signed-in`, `signed-out`, `workspace-changed`, `session-stale`, `token-refreshed`, `notice`, `error`.
 
@@ -202,7 +202,7 @@ The token goes only to the page's own origin and The Bridge's endpoints. List yo
 
 ## Flags
 
-Every gate is best made a feature flag: the flag's rule says why (a privilege, a plan feature or a rollout), and the owner can change it in the dashboard without a code change. The signed-in person's role and privileges are also available to app code, for display and your own choices. On the page they are never a security check: the server always checks again. The SDK fetches the flag results The Bridge worked out for this person; it never decides a flag from a role, a privilege or the plan itself.
+Every gate is best made a feature flag: the flag's rule says why (a privilege, a plan feature or a rollout), and the owner can change it in the dashboard without a code change. The signed-in person's role and privileges are also available to app code, for display and your own choices. On the page they are never a security check: your server must check again (with a flag or the server Actor's privileges). The SDK fetches the flag results The Bridge worked out for this person; it never decides a flag from a role, a privilege or the plan itself.
 
 ```ts
 if (bridge.flags.enabled('reports')) showReports();

@@ -34,8 +34,8 @@ export interface SessionWorkspace {
   /**
    * The signed-in person's role in this workspace, as the access token says (its `role` claim), or null when it names
    * none. For display and the app's own choices: every gate is best made a feature flag. On the page it is never a
-   * security check, because the server always checks again. It is read again at every renewal and workspace switch,
-   * so a change made in Bridge shows here at the next renewal (minutes), not at once.
+   * security check: your server must check again (with a flag or the server Actor's privileges). It is read again at
+   * every renewal and workspace switch, so a change made in Bridge shows here at the next renewal (minutes), not at once.
    */
   readonly role: string | null;
   /**

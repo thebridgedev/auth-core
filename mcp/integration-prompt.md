@@ -6,7 +6,7 @@ Before setting up flags, roles, plans or limits, read how they fit together: `br
 
 ## The one rule for app code
 
-**Every gate is best made a feature flag.** A link, a page, a button, an endpoint: if some people get it and others do not, the code asks a flag, and the flag's rule says why: a privilege (`privileges contains "users:write"`), a plan feature (`bridge:billing.entitlement.analytics eq true`) or a rollout, and the owner can change it in the dashboard without a code change. App code never reads the plan or a plan feature to decide what someone may see or do. The signed-in person's role and privileges are also available to app code (`session.workspace.role`, `session.workspace.privileges`), for display and your own choices. On the page they are never a security check: the server always checks again. They change at the next token renewal (minutes), not at once.
+**Every gate is best made a feature flag.** A link, a page, a button, an endpoint: if some people get it and others do not, the code asks a flag, and the flag's rule says why: a privilege (`privileges contains "users:write"`), a plan feature (`bridge:billing.entitlement.analytics eq true`) or a rollout, and the owner can change it in the dashboard without a code change. App code never reads the plan or a plan feature to decide what someone may see or do. The signed-in person's role and privileges are also available to app code (`session.workspace.role`, `session.workspace.privileges`), for display and your own choices. On the page they are never a security check: your server must check again (with a flag or the server Actor's privileges). They change at the next token renewal (minutes), not at once.
 
 Two things are not flags: **numbers** are plan limits (`bridge.quota(metric)` in the browser, a usage hold on the server), and **permission on one specific record** stays in app code ("only the author edits their post").
 
@@ -26,7 +26,7 @@ Always the `alpha` tag while 1.0 is in alpha. The 0.x packages on `latest` talk 
 
 The client needs one address, the app's **issuer**. Everything else (endpoints, the audience, Live) is read from the issuer's published metadata. There is no API base URL and no app id setting.
 
-Get the issuer and register the app's development address in one step:
+Get the issuer and register the app's development address in one step, after `bridge auth login` and choosing the app (`bridge app list`, then `bridge app use <id>` for one the developer has, or `bridge app create --name "<name>"` for a new one, which it chooses):
 
 ```bash
 npx @nebulr-group/bridge-cli@alpha app setup --url http://localhost:5173 --auth-path /auth --var VITE_BRIDGE_ISSUER
