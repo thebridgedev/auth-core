@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **Docs wording: your own server checks again.** Where the docs say the signed-in person's role and privileges are never a security check on the page, they used to add "the server always checks again", which read as if Bridge's server did that check for your own endpoints. They now say: your server must check again (with a flag or the server Actor's privileges). Docs and doc comments only; no code change.
+
 ## [1.0.0-alpha.41] - 2026-12-23
 
 ### Added
@@ -22,7 +26,7 @@
 
 ### Added
 
-- **The signed-in person's role and privileges, on the page and on the server (TBP-1367).** On the page, `SessionWorkspace` gains `role` (`string | null`) and `privileges` (`readonly string[]`), read as `session.workspace.role` and `session.workspace.privileges`. They are read from the access token's `role` and `privileges` claims (the names the verifier and the CLI's `whoami` read), never from the ID token, again at every renewal and workspace switch, and kept across a reload (a session stored by an older version reads them as none until its next renewal). Without a workspace, `workspace` stays null. On the server, the public `Actor` gains `role` and `privileges` with the same names, from the verified credential: a person's from their token; a job's privileges from its token; a key's privileges as Bridge answered when it checked the key; a job and every key have no role (null). On the `Actor` they are optional in the type, like `email`, so an `Actor` built by hand (a test fake) needs none; auth-core always sets them. They are for display and the developer's own choices: every gate is best made a feature flag, and on the page they are never a security check, because the server always checks again. They change at the next token renewal (minutes), not at once. The fake issuer (`/testing`) puts the membership's `role` and `privileges` (a new optional `privileges` on a `FakePerson` workspace) into its access tokens. Additive: nothing existing changes. Names in the naming table's "To add".
+- **The signed-in person's role and privileges, on the page and on the server (TBP-1367).** On the page, `SessionWorkspace` gains `role` (`string | null`) and `privileges` (`readonly string[]`), read as `session.workspace.role` and `session.workspace.privileges`. They are read from the access token's `role` and `privileges` claims (the names the verifier and the CLI's `whoami` read), never from the ID token, again at every renewal and workspace switch, and kept across a reload (a session stored by an older version reads them as none until its next renewal). Without a workspace, `workspace` stays null. On the server, the public `Actor` gains `role` and `privileges` with the same names, from the verified credential: a person's from their token; a job's privileges from its token; a key's privileges as Bridge answered when it checked the key; a job and every key have no role (null). On the `Actor` they are optional in the type, like `email`, so an `Actor` built by hand (a test fake) needs none; auth-core always sets them. They are for display and the developer's own choices: every gate is best made a feature flag, and on the page they are never a security check: the developer's own server must check again (with a flag or the server Actor's privileges). They change at the next token renewal (minutes), not at once. The fake issuer (`/testing`) puts the membership's `role` and `privileges` (a new optional `privileges` on a `FakePerson` workspace) into its access tokens. Additive: nothing existing changes. Names in the naming table's "To add".
 
 ## [1.0.0-alpha.39] - 2026-12-18
 

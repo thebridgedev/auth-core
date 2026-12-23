@@ -82,7 +82,7 @@ const flags = await bridge.flags.forRequest({ headers });
 | `authorization` | `Bearer <access token>` to put on the request. After an ended session it is still the old token, so `require` answers `401 revoked`, as for any bearer. |
 | `setCookie` | A string array of `Set-Cookie` lines, one cookie each, to add to the response as they are: new cookies after a renewal, or the session's cookies cleared. Empty when nothing changed. |
 
-Put the session state (never a token) into what the page is built with: the actor's id, workspace, email, role and privileges. A token is never part of rendered output. On the page the role and privileges are never a security check: the server always checks again, and they change at the next token renewal (minutes), not at once.
+Put the session state (never a token) into what the page is built with: the actor's id, workspace, email, role and privileges. A token is never part of rendered output. On the page the role and privileges are never a security check: your server must check again (with a flag or the server Actor's privileges), and they change at the next token renewal (minutes), not at once.
 
 ## The cookies
 

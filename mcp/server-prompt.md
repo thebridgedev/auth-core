@@ -2,7 +2,7 @@
 
 You are protecting a JavaScript server (Node, Bun, Deno, an edge function; Express, Hono, Fastify, Next.js route handlers, plain `fetch` handlers) with **The Bridge**. Use `@nebulr-group/bridge-auth-core/server`. For a NestJS app use `@nebulr-group/bridge-nestjs@alpha` instead (`bridge guide nestjs`), which wraps the same checks in guards and decorators.
 
-**The server enforces; the browser shows or hides.** Whatever the browser gates with a flag or a plan limit, the endpoint behind it checks again here, so a direct call with curl gets the same answer as the page.
+**The server enforces; the browser shows or hides.** Whatever the browser gates with a flag or a plan limit, your endpoint behind it must check again here, so a direct call with curl gets the same answer as the page.
 
 Read how roles, plans, limits and flags fit together before setting any of them up: `bridge guide fit-together` (MCP `get_integration_guide topic=fit-together`).
 
