@@ -20,7 +20,8 @@ export interface FakePerson {
   password: string | null;
   firstName: string | null;
   lastName: string | null;
-  readonly workspaces: { id: string; name: string; role: string; mfa?: boolean }[];
+  /** The person's workspaces. Their `role` and `privileges` (none when absent) go into the access token for that workspace, as `role` and `privileges`. */
+  readonly workspaces: { id: string; name: string; role: string; mfa?: boolean; privileges?: string[] }[];
   /** The phone number the text-message second step goes to; none until set up. */
   phone?: string | null;
   /** The profile's phone number (`me`), apart from the second step's. */
@@ -469,7 +470,7 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
     claimedAuthTimes.set(session.id, Math.max(claimedAuthTimes.get(session.id) ?? -Infinity, claimed));
     const access = fakeJwt('at+jwt', {
       iss: issuer, aud: `${origin}/api`, sub: person.id, aid: appId, sid: session.id, jti: secret(), exp, auth_time: Math.floor(session.authTime / 1000),
-      ...(membership === null ? {} : { tid: membership.id, wst: deletionScheduled.has(membership.id) ? 'deletion_scheduled' : 'active' }),
+      ...(membership === null ? {} : { tid: membership.id, wst: deletionScheduled.has(membership.id) ? 'deletion_scheduled' : 'active', role: membership.role, privileges: [...(membership.privileges ?? [])] }),
       email: person.email, email_verified: true,
     });
     accessTokens.set(access, { session: session.id, user: person.id, workspace: session.workspace, exp: exp * 1000, authTime: session.authTime, ...(now() < refuseGivenBefore ? { refused: true as const } : {}) });
@@ -1824,7 +1825,7 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
     customFields?: FakePerson['customFields'];
     totp?: boolean;
     mfaSelf?: boolean;
-    workspaces?: { id: string; name: string; role?: string; mfa?: boolean }[];
+    workspaces?: { id: string; name: string; role?: string; mfa?: boolean; privileges?: string[] }[];
   }): FakePerson {
     const made: FakePerson = {
       id: id('usr'),
@@ -1832,7 +1833,7 @@ export function createFakeIssuer(options: FakeIssuerOptions = {}) {
       password: person.password,
       firstName: person.firstName ?? null,
       lastName: person.lastName ?? null,
-      workspaces: (person.workspaces ?? []).map((each) => ({ id: each.id, name: each.name, role: each.role ?? 'MEMBER', ...(each.mfa === true ? { mfa: true } : {}) })),
+      workspaces: (person.workspaces ?? []).map((each) => ({ id: each.id, name: each.name, role: each.role ?? 'MEMBER', ...(each.mfa === true ? { mfa: true } : {}), ...(each.privileges === undefined ? {} : { privileges: [...each.privileges] }) })),
       phone: person.phone ?? null,
       ...(person.language === undefined ? {} : { language: person.language }),
       ...(person.managedBy === undefined ? {} : { managedBy: person.managedBy }),

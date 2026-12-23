@@ -67,6 +67,19 @@ export interface Actor {
    * key, a job). Optional so that an Actor built by hand (a test fake) needs none: readers treat a missing email like null.
    */
   readonly email?: string | null;
+  /**
+   * The person's role in the workspace, as the verified token says (its `role` claim). Null for a job and every key,
+   * and when the token names none. For the app's own choices and for display: every gate is best made a feature flag.
+   * It changes when the person's token is renewed (minutes), not at once. auth-core always sets it; optional in the
+   * type so that an `Actor` built by hand (a test fake) needs none: read a missing one as null.
+   */
+  readonly role?: string | null;
+  /**
+   * What the caller may do, as privilege names: a person's or a job's as its verified token lists them, a key's as
+   * Bridge said when it checked the key. Same rules as `role`. auth-core always sets it; optional in the type for the
+   * same reason: read a missing one as empty.
+   */
+  readonly privileges?: readonly string[];
 }
 
 export interface BridgeServerOptions {
@@ -314,6 +327,8 @@ function publicActor(actor: VerifiedActor): Actor {
     appId: actor.appId,
     standing: typeof standing === 'string' ? standing : null,
     email: typeof email === 'string' && email !== '' ? email : null,
+    role: actor.role,
+    privileges: Object.isFrozen(actor.privileges) ? actor.privileges : Object.freeze([...actor.privileges]),
   });
 }
 

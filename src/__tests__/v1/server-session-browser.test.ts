@@ -53,7 +53,7 @@ describe('createBridge({ serverSession }): the page takes 5-minute tokens from t
     await storage.set(`bridge:${ISSUER}:session`, JSON.stringify({ refreshToken: 'from-before', idToken: null, workspace: null }));
     const page = client();
     await page.ready;
-    expect(page.session.get()).toEqual({ status: 'signed-in', user: { id: 'usr-alice', email: 'alice@acme.test', emailVerified: true }, workspace: { id: 'ws-acme', standing: 'active' } });
+    expect(page.session.get()).toEqual({ status: 'signed-in', user: { id: 'usr-alice', email: 'alice@acme.test', emailVerified: true }, workspace: { id: 'ws-acme', standing: 'active', role: 'OWNER', privileges: ['billing:manage', 'users:write'] } });
     expect(seen).toEqual(['/auth/session/token']);
     // The old session the browser kept itself is gone, and nothing new is written.
     expect(await storage.get(`bridge:${ISSUER}:session`)).toBeNull();

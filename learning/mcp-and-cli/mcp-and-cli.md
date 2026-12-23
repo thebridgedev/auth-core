@@ -56,7 +56,7 @@ The caller (`McpCaller`) holds, from the checked token only:
 | `client` | `{ id, kind }`: `assistant` (connected to this endpoint; `id` is the assistant's client id, such as `claude`) or `app` (your own web app or CLI) |
 | `sessionId`, `standing`, `expiresAt`, `actor` | The session, the workspace's standing, when the token expires, and the verifier's full answer |
 
-Gate each tool the way you gate any endpoint: with a feature flag whose rule names the privilege, not by reading `privileges` yourself.
+Gate each tool the way you gate any endpoint: every gate is best made a feature flag, whose rule names the privilege, and the owner can change it in the dashboard without a code change. `role` and `privileges` are there for display and your own choices; they change when the token is renewed.
 
 ### Which tokens open it
 

@@ -52,7 +52,7 @@ export async function handle(request: Request): Promise<Response> {
 - `bridge.check(request)` is the same without throwing: `{ ok: true, actor }` or `{ ok: false, error }`.
 - **Revocation within seconds.** The server follows the app's revocation list: an ended session, a removed member or a revoked key is refused within seconds. For writes and sensitive actions pass `{ strict: true }` for a tighter limit (`strictLagMs`, 30 s by default).
 - **Writes in a workspace not in good standing.** For a write (any method but GET, HEAD, OPTIONS) by a signed-in person, a suspended workspace is refused with 403 (`workspace-not-active`) and one locked for payment with 402 (`billing-locked`); `error.problem` is the RFC 9457 body to send back. Pass `{ method }` when your request object has none.
-- **No roles in the Actor.** Gate with flags, never with a role or privilege list.
+- **Role and privileges in the Actor.** `actor.role` and `actor.privileges` come from the verified credential (a job and a key have no role). Every gate is best made a feature flag: the flag's rule says why (a privilege, a plan feature or a rollout), and the owner can change it in the dashboard without a code change. The role and privileges are for display and your own choices, and change at the next token renewal.
 - `actor.workspaceId` scopes the data the request may touch. Record-level permission ("only the author edits it") stays in your code.
 
 The low-level token checker is `@nebulr-group/bridge-auth-core/verifier`; you rarely need it.

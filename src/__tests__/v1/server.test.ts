@@ -107,10 +107,10 @@ function personToken(ring: KeyRing, overrides: Record<string, unknown> = {}, typ
 const withBearer = (token: string) => ({ headers: { authorization: `Bearer ${token}` } });
 
 describe('server: token checks that honour every revocation lane', () => {
-  it('accepts a person\'s token and gives an Actor without roles or privileges', async () => {
+  it("accepts a person's token and gives an Actor with the person's role and privileges", async () => {
     const { server, ring } = await setUp();
     const actor = await server.verify(withBearer(await personToken(ring)));
-    expect(actor).toEqual({ kind: 'person', id: 'usr-alice', personId: 'usr-alice', workspaceId: 'ws-acme', sessionId: 'ses-1', appId: APP, standing: 'active', email: 'alice@acme.test' });
+    expect(actor).toEqual({ kind: 'person', id: 'usr-alice', personId: 'usr-alice', workspaceId: 'ws-acme', sessionId: 'ses-1', appId: APP, standing: 'active', email: 'alice@acme.test', role: 'OWNER', privileges: ['billing:manage', 'users:write'] });
     expect(Object.isFrozen(actor)).toBe(true);
     await server.close();
   });
@@ -964,6 +964,57 @@ describe('server.require (D3) against the real verifier: the person rows of the 
     const refusal = await refusalOf(server.require(withBearer(await personToken(ring)), { accept: 'api_token', featureFlag: 'reports' }));
     expect(refusal!.status).toBe(401);
     expect(refusal!.body['message']).toContain('needs a key');
+    await server.close();
+  });
+});
+
+describe("server: the Actor's role and privileges", () => {
+  const now = () => Math.floor(Date.now() / 1000);
+  const tokenFor = (ring: KeyRing, subject: string, claims: Record<string, unknown>) =>
+    mint(ring.app, { aid: APP, sid: 'ses-1', client_id: APP, auth_time: now(), jti: `jti-${subject}`, ...claims }, { issuer: ISSUER, audience: AUDIENCE, subject, typ: 'at+jwt' });
+
+  it("gives a person's role and privileges, frozen, through verify, check and require", async () => {
+    const { server, ring } = await setUp();
+    const token = await personToken(ring, { role: 'MEMBER', privileges: ['reports:read'] });
+    const verified = await server.verify(withBearer(token));
+    expect(verified).toMatchObject({ role: 'MEMBER', privileges: ['reports:read'] });
+    expect(Object.isFrozen(verified.privileges)).toBe(true);
+    const checked = await server.check(withBearer(token));
+    expect(checked.ok && checked.actor).toMatchObject({ role: 'MEMBER', privileges: ['reports:read'] });
+    expect(await server.require(withBearer(token))).toMatchObject({ role: 'MEMBER', privileges: ['reports:read'] });
+    await server.close();
+  });
+
+  it('gives null and empty when the token names no role and no privileges', async () => {
+    const { server, ring } = await setUp();
+    const actor = await server.verify(withBearer(await personToken(ring, { role: undefined, privileges: undefined })));
+    expect({ role: actor.role, privileges: actor.privileges }).toEqual({ role: null, privileges: [] });
+    await server.close();
+  });
+
+  it("gives a job no role, and the privileges its token lists", async () => {
+    const { server, ring } = await setUp();
+    const actor = await server.verify(withBearer(await tokenFor(ring, 'job-1', { kind: 'job', tid: 'ws-acme', role: 'OWNER', privileges: ['reports:write'] })));
+    expect(actor).toMatchObject({ kind: 'job', id: 'job-1', role: null, privileges: ['reports:write'] });
+    await server.close();
+  });
+
+  it("gives a key's token no role, and the privileges its token lists", async () => {
+    const { server, ring } = await setUp();
+    const actor = await server.verify(withBearer(await tokenFor(ring, 'key-1', { kind: 'personal_key', uid: 'usr-alice', tid: 'ws-acme', role: 'OWNER', privileges: ['reports:read'] })));
+    expect(actor).toMatchObject({ kind: 'personal_key', personId: 'usr-alice', role: null, privileges: ['reports:read'] });
+    await server.close();
+  });
+
+  it('gives a key checked by Bridge no role, and the privileges Bridge answered for it', async () => {
+    const { server } = await setUp({
+      respond: (request) =>
+        request.url === `${ORIGIN}/v2/identity-access/apps/${APP}/introspect`
+          ? Response.json({ active: true, type: 'api', sub: 'key-2', appId: APP, tenantId: 'ws-acme', kind: 'service_account_key', privileges: ['users:read'], exp: now() + 3600 })
+          : undefined,
+    });
+    const actor = await server.verify({ headers: { 'x-api-key': 'bk_live_some-key' } });
+    expect(actor).toMatchObject({ kind: 'service_account_key', id: 'key-2', role: null, privileges: ['users:read'] });
     await server.close();
   });
 });

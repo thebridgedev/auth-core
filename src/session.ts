@@ -31,6 +31,19 @@ export interface SessionWorkspace {
   readonly id: string;
   /** The workspace's standing, such as `active` or `suspended`. A workspace that is not active can only read. */
   readonly standing: string | null;
+  /**
+   * The signed-in person's role in this workspace, as the access token says (its `role` claim), or null when it names
+   * none. For display and the app's own choices: every gate is best made a feature flag. On the page it is never a
+   * security check, because the server always checks again. It is read again at every renewal and workspace switch,
+   * so a change made in Bridge shows here at the next renewal (minutes), not at once.
+   */
+  readonly role: string | null;
+  /**
+   * The signed-in person's privileges in this workspace, as the access token lists them (its `privileges` claim);
+   * empty when it lists none. The same rules as `role`: for display and the app's own choices, never a security check
+   * on the page, and changed at the next renewal.
+   */
+  readonly privileges: readonly string[];
 }
 
 /** Why the session is signed out. */
@@ -175,11 +188,41 @@ function userFrom(idToken: string | null, accessToken: string): SessionUser | nu
   };
 }
 
+/** A privilege list as a token claim holds it: only its strings, frozen. Anything that is not a list is none. */
+function privilegesOf(value: unknown): readonly string[] {
+  return Object.freeze(Array.isArray(value) ? value.filter((each): each is string => typeof each === 'string') : []);
+}
+
+function roleOf(value: unknown): string | null {
+  return typeof value === 'string' && value !== '' ? value : null;
+}
+
+/** Read from the ACCESS token, never the id token: it is the one renewed with every refresh and workspace switch. */
 function workspaceFrom(answer: TokenAnswer): SessionWorkspace | null {
   const claims = readJwtPayload(answer.access_token);
   const id = answer.workspace ?? (typeof claims?.['tid'] === 'string' ? claims['tid'] : null);
   if (id === null) return null;
-  return { id, standing: typeof claims?.['wst'] === 'string' ? claims['wst'] : null };
+  return {
+    id,
+    standing: typeof claims?.['wst'] === 'string' ? claims['wst'] : null,
+    role: roleOf(claims?.['role']),
+    privileges: privilegesOf(claims?.['privileges']),
+  };
+}
+
+/**
+ * A workspace kept in storage or sent by another tab, in today's shape: one stored by an older version of this
+ * package has no `role` or `privileges`, and reads as none until the next renewal.
+ */
+function workspaceKept(value: unknown): SessionWorkspace | null {
+  const kept = value as Partial<Record<keyof SessionWorkspace, unknown>> | null | undefined;
+  if (kept === null || kept === undefined || typeof kept !== 'object' || typeof kept.id !== 'string') return null;
+  return {
+    id: kept.id,
+    standing: typeof kept.standing === 'string' ? kept.standing : null,
+    role: roleOf(kept.role),
+    privileges: privilegesOf(kept.privileges),
+  };
 }
 
 export class Session {
@@ -263,7 +306,7 @@ export class Session {
         this.endLocally('session-ended', false);
         return;
       }
-      this.store.set({ status: 'signed-in', user, workspace: stored.workspace });
+      this.store.set({ status: 'signed-in', user, workspace: workspaceKept(stored.workspace) });
       this.events.emit('error', error);
       this.scheduleRetry();
     }
@@ -574,7 +617,7 @@ export class Session {
       this.events.emit('session-stale', { workspace: otherWorkspace });
       return;
     }
-    this.take(message.access, user, message.workspace, message.idToken);
+    this.take(message.access, user, workspaceKept(message.workspace), message.idToken);
   }
 
   private endLocally(reason: SignedOutReason, tellOtherTabs: boolean): void {

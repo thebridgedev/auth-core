@@ -6,7 +6,7 @@ Before setting up flags, roles, plans or limits, read how they fit together: `br
 
 ## The one rule for app code
 
-**Every gate in app code is a flag.** A link, a page, a button, an endpoint: if some people get it and others do not, the code asks a flag, and the flag's rule says why: a privilege (`privileges contains "users:write"`), a plan feature (`bridge:billing.entitlement.analytics eq true`) or a rollout. App code never reads a role, a privilege list, the plan or a plan feature to decide what someone may see or do.
+**Every gate is best made a feature flag.** A link, a page, a button, an endpoint: if some people get it and others do not, the code asks a flag, and the flag's rule says why: a privilege (`privileges contains "users:write"`), a plan feature (`bridge:billing.entitlement.analytics eq true`) or a rollout, and the owner can change it in the dashboard without a code change. The signed-in person's role and privileges are also available to app code (`session.workspace.role`, `session.workspace.privileges`), for display and your own choices. On the page they are never a security check: the server always checks again. They change at the next token renewal (minutes), not at once.
 
 Two things are not flags: **numbers** are plan limits (`bridge.quota(metric)` in the browser, a usage hold on the server), and **permission on one specific record** stays in app code ("only the author edits their post").
 
