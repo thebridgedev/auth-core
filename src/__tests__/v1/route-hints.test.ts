@@ -107,7 +107,11 @@ describe('the app hints reach route rules', () => {
       await client.flags.load();
       expect(asked.at(-1)?.context).toEqual({});
       expect(client.flags.forRoutes().enabled('dashboard-preview')).toBe(false);
-      expect(warnings.some((each) => each.startsWith('[bridge]') && each.includes('database down'))).toBe(true);
+      expect(warnings.filter((each) => each.startsWith('[bridge]') && each.includes('database down'))).toHaveLength(1);
+      // Still failing at the next load: still no app hints, and no second warning.
+      await client.flags.load();
+      expect(asked.at(-1)?.context).toEqual({});
+      expect(warnings.filter((each) => each.startsWith('[bridge]') && each.includes('database down'))).toHaveLength(1);
     } finally {
       restore();
     }

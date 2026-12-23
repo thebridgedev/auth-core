@@ -283,8 +283,8 @@ export class Flags {
   }
 
   /**
-   * The results route rules read: Bridge's answer for the app's hints alone (`createBridge({ hints })`), never the
-   * page's own (`setHints`). The same as the other reads while the page gives none.
+   * The results route rules read: app hints only (`createBridge({ hints })`). Read-only, and it ignores `setHints`:
+   * a page's own hints never change a route decision. The same as the other reads while the page gives none.
    */
   forRoutes(): FlagSet {
     if (this.contextNow() !== this.context) return new FlagSet(NO_RESULTS);
@@ -322,13 +322,12 @@ export class Flags {
     await this.load();
   }
 
-  private toldBridgeFacts = false;
+  private readonly told = new Set<'bridge-facts' | 'hints-failed'>();
+  /** Says each kind of warning once for this client: dropped `bridge:` keys, and a hints function that failed. */
   private readonly warn = (message: string): void => {
-    // Dropped `bridge:` keys are said once; a failing hints function every time it fails.
-    if (message.includes(`"${BRIDGE_FACT_PREFIX}"`)) {
-      if (this.toldBridgeFacts) return;
-      this.toldBridgeFacts = true;
-    }
+    const kind = message.includes(`"${BRIDGE_FACT_PREFIX}"`) ? 'bridge-facts' : 'hints-failed';
+    if (this.told.has(kind)) return;
+    this.told.add(kind);
     (this.deps.warn ?? console.warn)(message);
   };
 

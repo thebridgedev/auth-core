@@ -46,7 +46,7 @@ const bridge = createBridge({
 });
 ```
 
-The function is called before the first flag load, so the first load already carries its answer, and again at every workspace switch (`workspace` is `{ id }`, or null for a visitor). The old workspace's hints are dropped the moment the switch happens. If the function throws or takes longer than `hintsTimeoutMs` (2000 by default), flags are read without your hints: a flag whose rule needs one stays off, and the route stays closed. One `[bridge]` warning says so.
+The function is called before the first flag load, so the first load already carries its answer, and again at every workspace switch (`workspace` is `{ id }`, or null for a visitor). The old workspace's hints are dropped the moment the switch happens. If the function throws or takes longer than `hintsTimeoutMs` (2000 by default), flags are read without your hints: a flag whose rule needs one stays off, and the route stays closed. A `[bridge]` warning says so once per session.
 
 ## Rules that always hold
 

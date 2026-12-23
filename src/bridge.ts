@@ -95,7 +95,7 @@ export interface BridgeOptions {
    * first load already carries them, and again for every other person or workspace (a sign-in, a workspace switch).
    * `workspace` is null for a visitor and for a person with no workspace. The hints of the workspace before are dropped
    * the moment it changes, never used for the next one. A function that throws, or takes longer than
-   * `hintsTimeoutMs`, gives no hints for that load (a flag whose rule needs one stays off), with one `[bridge]` warning.
+   * `hintsTimeoutMs`, gives no hints for that load (a flag whose rule needs one stays off), with a `[bridge]` warning once per client.
    * Keys starting with `bridge:` are Bridge's own facts and are left out. A visitor can change anything a page sends, so
    * a route that protects data is decided on the server with the server's hints; who the person is always comes from
    * their token, never a hint. `flags.setHints` adds a page's own hints over these; route rules never read those.
