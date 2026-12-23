@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **The integration prompt says again that app code never reads the plan to decide (TBP-1367).** `mcp/integration-prompt.md` lost that clause in 1.0.0-alpha.40, when its gate rule was rewritten for the role and privileges. Docs only.
+
 ## [1.0.0-alpha.40] - 2026-12-23
 
 ### Added
