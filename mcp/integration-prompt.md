@@ -26,7 +26,7 @@ Always the `alpha` tag while 1.0 is in alpha. The 0.x packages on `latest` talk 
 
 The client needs one address, the app's **issuer**. Everything else (endpoints, the audience, Live) is read from the issuer's published metadata. There is no API base URL and no app id setting.
 
-Get the issuer and register the app's development address in one step:
+Get the issuer and register the app's development address in one step, after `bridge auth login` and choosing the app (`bridge app list`, then `bridge app use <id>` for one the developer has, or `bridge app create --name "<name>"` for a new one, which it chooses):
 
 ```bash
 npx @nebulr-group/bridge-cli@alpha app setup --url http://localhost:5173 --auth-path /auth --var VITE_BRIDGE_ISSUER
