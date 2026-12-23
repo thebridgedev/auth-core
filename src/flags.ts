@@ -59,6 +59,80 @@ export const STANDARD_FLAGS = Object.freeze({
   auditRead: 'bridge-audit-read',
 });
 
+/** A context value Bridge may read as a hint. Bridge takes who the person is from their token, never from here. */
+export type Hint = string | number | boolean | null;
+
+/**
+ * The app's hints for route rules in the browser: fixed values, or a function Bridge calls before the first flag load
+ * and again for every other person or workspace. `workspace` is null for a visitor and for a person with no workspace.
+ */
+export type AppHints =
+  | Readonly<Record<string, Hint>>
+  | ((context: { readonly workspace: { readonly id: string } | null }) => Readonly<Record<string, Hint>> | Promise<Readonly<Record<string, Hint>>>);
+
+/** How long a hints function may take before flags are read without the app's hints. */
+export const HINTS_TIMEOUT_MS = 2_000;
+
+/**
+ * Keys Bridge keeps for its own facts (a plan feature, for instance): Bridge works them out itself, so an app hint with
+ * one is dropped, never sent.
+ */
+const BRIDGE_FACT_PREFIX = 'bridge:';
+
+/**
+ * The app's hints as they are sent: keys for Bridge's own facts dropped (`warn` is told once per call that dropped
+ * any), and anything that is not a hint value left out.
+ */
+export function appHintsOf(hints: unknown, warn?: (message: string) => void): Readonly<Record<string, Hint>> {
+  if (typeof hints !== 'object' || hints === null || Array.isArray(hints)) return {};
+  const kept: Record<string, Hint> = {};
+  const dropped: string[] = [];
+  for (const [key, value] of Object.entries(hints as Record<string, unknown>)) {
+    if (key.startsWith(BRIDGE_FACT_PREFIX)) {
+      dropped.push(key);
+      continue;
+    }
+    if (value === null || typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) kept[key] = value;
+  }
+  if (dropped.length > 0) warn?.(`[bridge] Hints whose key starts with "${BRIDGE_FACT_PREFIX}" are Bridge's own facts, which Bridge works out itself: ${dropped.join(', ')} left out.`);
+  return kept;
+}
+
+/**
+ * Calls an app's hints function, waiting at most `timeoutMs`. Fails closed: a function that throws, or answers too
+ * late, gives no hints (a flag whose rule needs one stays off), with one `[bridge]` warning.
+ */
+export async function callHints<A extends unknown[]>(
+  hints: (...args: A) => unknown,
+  args: A,
+  timeoutMs: number,
+  warn: (message: string) => void,
+): Promise<{ readonly hints: Readonly<Record<string, Hint>>; readonly failed: boolean }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = Symbol('late');
+  const asked = Promise.resolve().then(() => hints(...args));
+  // An answer after the timeout is ignored, a late failure too.
+  asked.catch(() => undefined);
+  try {
+    const answer = await Promise.race([
+      asked,
+      new Promise<typeof late>((resolve) => {
+        timer = setTimeout(() => resolve(late), timeoutMs);
+      }),
+    ]);
+    if (answer === late) {
+      warn(`[bridge] The hints function gave no answer within ${String(timeoutMs)} ms: flags are read without the app's hints, so a flag whose rule needs one stays off.`);
+      return { hints: {}, failed: true };
+    }
+    return { hints: appHintsOf(answer, warn), failed: false };
+  } catch (error) {
+    warn(`[bridge] The hints function failed (${error instanceof Error ? error.message : String(error)}): flags are read without the app's hints, so a flag whose rule needs one stays off.`);
+    return { hints: {}, failed: true };
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export interface FlagsDeps {
   readonly issuer: string;
   readonly endpoints: () => Endpoints;
@@ -66,10 +140,13 @@ export interface FlagsDeps {
   readonly storage: BridgeStorage;
   readonly session: Session;
   readonly onError: (error: unknown) => void;
+  /** The app's hints for route rules (`createBridge({ hints })`). */
+  readonly hints?: AppHints;
+  /** @default HINTS_TIMEOUT_MS */
+  readonly hintsTimeoutMs?: number;
+  /** Where `[bridge]` warnings go. @default console.warn */
+  readonly warn?: (message: string) => void;
 }
-
-/** A context value Bridge may read as a hint. Bridge takes who the person is from their token, never from here. */
-export type Hint = string | number | boolean | null;
 
 const NO_RESULTS: ReadonlyMap<string, FlagResult> = new Map();
 
@@ -148,9 +225,16 @@ export class FlagSet {
 export class Flags {
   private readonly results = new Store<ReadonlyMap<string, FlagResult>>(new Map());
   private readonly statusStore = new Store<FlagsStatus>('idle');
+  /** Results for the app's hints alone, when the page added its own: what route rules read. Null: the same as `results`. */
+  private readonly routeResults = new Store<ReadonlyMap<string, FlagResult> | null>(null);
   private etag: string | null = null;
+  private routeEtag: string | null = null;
   private context = '';
-  private hints: Readonly<Record<string, Hint>> = {};
+  /** The page layer (`setHints`), over the app's hints. */
+  private pageHints: Readonly<Record<string, Hint>> = {};
+  /** The app's hints, as its function answered them for `appHintsFor`. */
+  private appHintsNow: Readonly<Record<string, Hint>> | null = null;
+  private appHintsFor: string | null = null;
   private inflight: Promise<void> | null = null;
   private again = false;
   private anonymousId: string | null = null;
@@ -198,20 +282,78 @@ export class Flags {
     return this.visible();
   }
 
-  /** Called now and whenever results change. */
+  /**
+   * The results route rules read: Bridge's answer for the app's hints alone (`createBridge({ hints })`), never the
+   * page's own (`setHints`). The same as the other reads while the page gives none.
+   */
+  forRoutes(): FlagSet {
+    if (this.contextNow() !== this.context) return new FlagSet(NO_RESULTS);
+    return new FlagSet(this.routeResults.get() ?? this.results.get());
+  }
+
+  /** Called now and whenever results change, the route results included. */
   subscribe(listener: (results: ReadonlyMap<string, FlagResult>) => void): () => void {
-    return this.results.subscribe(() => listener(this.visible()));
+    const stopResults = this.results.subscribe(() => listener(this.visible()));
+    let first = true;
+    const stopRoutes = this.routeResults.subscribe(() => {
+      if (first) first = false;
+      else listener(this.visible());
+    });
+    return () => {
+      stopResults();
+      stopRoutes();
+    };
   }
 
   /**
    * Tells Bridge more about this page, for rules that read it (a country, a
    * page, an experiment group). These are hints: a rule on who the person is
    * reads their token, never a hint.
+   *
+   * They are the page's layer, over the app's hints (`createBridge({ hints })`):
+   * Bridge reads both, the page's winning on the same key. Each call replaces
+   * the page's layer only. Route rules never read it: they read
+   * `forRoutes()`, Bridge's answer for the app's hints alone. Keys starting
+   * with `bridge:` are Bridge's own facts and are left out.
    */
   async setHints(hints: Readonly<Record<string, Hint>>): Promise<void> {
-    this.hints = { ...hints };
+    this.pageHints = appHintsOf(hints, this.warn);
     this.etag = null;
     await this.load();
+  }
+
+  private toldBridgeFacts = false;
+  private readonly warn = (message: string): void => {
+    // Dropped `bridge:` keys are said once; a failing hints function every time it fails.
+    if (message.includes(`"${BRIDGE_FACT_PREFIX}"`)) {
+      if (this.toldBridgeFacts) return;
+      this.toldBridgeFacts = true;
+    }
+    (this.deps.warn ?? console.warn)(message);
+  };
+
+  /**
+   * The app's hints for the context the results are being read for. A function is called once per context (a person,
+   * workspace and sign-in session, or a visitor) and its answer kept; a failed answer is not kept, so the next load asks
+   * again. Null when the context changed while the function answered: that answer is never used.
+   */
+  private async appHints(context: string): Promise<Readonly<Record<string, Hint>> | null> {
+    const source = this.deps.hints;
+    if (source === undefined) return {};
+    if (typeof source !== 'function') return appHintsOf(source, this.warn);
+    if (this.appHintsFor === context && this.appHintsNow !== null) return this.appHintsNow;
+    // Another person or workspace: the hints of the one before are dropped before the function is asked.
+    this.appHintsNow = null;
+    this.appHintsFor = null;
+    const state = this.deps.session.state.get();
+    const workspace = state.status === 'signed-in' && state.workspace !== null ? { id: state.workspace.id } : null;
+    const answer = await callHints(source, [{ workspace }], this.deps.hintsTimeoutMs ?? HINTS_TIMEOUT_MS, this.warn);
+    if (this.contextNow() !== context) return null;
+    if (!answer.failed) {
+      this.appHintsNow = answer.hints;
+      this.appHintsFor = context;
+    }
+    return answer.hints;
   }
 
   /** Fetches results now. Several calls at once make one request. */
@@ -252,7 +394,11 @@ export class Flags {
   /** Drops results that were for another person or workspace. */
   reset(): void {
     this.etag = null;
+    this.routeEtag = null;
     this.context = '';
+    this.appHintsNow = null;
+    this.appHintsFor = null;
+    this.routeResults.set(null);
     this.results.set(new Map());
     this.statusStore.set('idle');
   }
@@ -272,7 +418,11 @@ export class Flags {
     }
     if (context !== this.context) {
       this.etag = null;
-      if (this.context !== '') this.results.set(new Map());
+      this.routeEtag = null;
+      if (this.context !== '') {
+        this.routeResults.set(null);
+        this.results.set(new Map());
+      }
       this.context = context;
     }
     if (!signedIn && !endpoints.offers(ROUTES.flagsVisitorEvaluate)) {
@@ -280,15 +430,32 @@ export class Flags {
       return;
     }
     if (this.results.get().size === 0) this.statusStore.set('loading');
+    // The app's hints go with the first load already: the function is asked (and waited for) before anything is read.
+    const appHints = await this.appHints(context);
+    // The person or workspace changed while the function answered: the load that change started asks again.
+    if (appHints === null || context !== this.context) return;
+    const pageHints = this.pageHints;
+    const layered = Object.keys(pageHints).length > 0;
     try {
       const token = signedIn ? await this.deps.session.accessToken() : null;
       const route = signedIn ? ROUTES.flagsEvaluate : ROUTES.flagsVisitorEvaluate;
-      const evaluationContext = signedIn ? { ...this.hints } : { targetingKey: await this.visitorId(), ...this.hints };
-      const answer = await call<unknown>(this.deps.fetch, endpoints.url(route), { method: 'POST', token, etag: this.etag, body: { context: evaluationContext } });
+      const targeting = signedIn ? {} : { targetingKey: await this.visitorId() };
+      const ask = (hints: Readonly<Record<string, Hint>>, etag: string | null) =>
+        call<unknown>(this.deps.fetch, endpoints.url(route), { method: 'POST', token, etag, body: { context: { ...targeting, ...hints } } });
+      // With page hints, route rules read their own answer, for the app's hints alone: a page never changes a route's.
+      const routeAnswer = layered ? await ask(appHints, this.routeEtag) : null;
+      const answer = await ask({ ...appHints, ...pageHints }, this.etag);
       // Answers for a context that changed meanwhile are dropped; the next load asks again.
       if (context !== this.context) return;
       this.etag = answer.etag;
       if (!answer.notModified) this.results.set(resultsOf(answer.body));
+      if (routeAnswer === null) {
+        this.routeEtag = null;
+        if (this.routeResults.get() !== null) this.routeResults.set(null);
+      } else {
+        this.routeEtag = routeAnswer.etag;
+        if (!routeAnswer.notModified) this.routeResults.set(resultsOf(routeAnswer.body));
+      }
       this.statusStore.set('ready');
     } catch (error) {
       if (isBridgeError(error, 'signed-out') && signedIn) {

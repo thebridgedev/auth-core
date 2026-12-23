@@ -69,6 +69,7 @@ const limit = flags.get('export-rows', 1000);
 
 - `forRequest` sends the caller's own credential and Bridge works out the results for it: rules on the person, the workspace, its plan and the key's privileges apply. A request with no credential, or one Bridge refuses or cannot answer, gets an empty set: every flag gives its fallback (gates fail closed).
 - An app key acting for a workspace names it: `bridge.flags.forRequest(request, {}, { workspace })`.
+- Hints a rule reads (`betaEnrolled eq true`) are facts the server looks up: `bridge.flags.forRequest(request, hints)`. Look them up once per request and cache per workspace. Who the person is always comes from the token; keys starting with `bridge:` are left out.
 - A public route (no one signed in): `bridge.flags.forVisitor(hints?)` gives only the flags marked public (`bridge flag create <key> --public`); `hints` are facts your server knows.
 - A scheduled job or admin task (no request): `bridge.flags.forWorkspace(workspaceId, hints?)` reads one workspace's results with the app key; rules on a person never match, and an answer is kept for `workspaceReadsTtlMs` (30 s; 0 asks every time).
 - A flag the plan does not include: `flags.reason('exports').entitlement` names the plan feature, so you can answer with an upgrade offer.

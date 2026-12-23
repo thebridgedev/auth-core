@@ -213,6 +213,24 @@ bridge.flags.subscribe(() => render());
 
 A flag The Bridge gave no result for returns your fallback. Results are fetched again when a flag changes, when the person, workspace or session changes, and after a plan change made through the SDK. Results are only ever read for the person, workspace and session they were fetched for: while those change, every flag gives its fallback. If a reload fails, the results already held for the same person, workspace and session stay.
 
+### Hints
+
+A flag's rule can read a hint: a fact your app knows, such as "this workspace is in the beta". Who the person is and which workspace they are in always come from their token, never from a hint, and keys starting with `bridge:` are The Bridge's own facts: they are left out of every hint you give, with one `[bridge]` warning.
+
+- **Route hints** come from `createBridge({ hints })`: fixed values, or a function the SDK calls before the first flag load, so the first load already carries its answer, and again for every other person or workspace. `workspace` is `{ id }`, or null for a visitor or a person with no workspace. A workspace switch drops the old workspace's hints at once; the new one is never read with them. The function runs once per person and workspace, so keep it to a quick lookup. If it throws, or takes longer than `hintsTimeoutMs` (2000 by default), flags are read without your hints, so a flag whose rule needs one stays off, with one `[bridge]` warning. Route guards read `bridge.flags.forRoutes()`: the results route rules read: app hints only.
+- **Page hints** come from `bridge.flags.setHints(hints)`, for things that change on a page (the tab open, a filter). They are a layer over the route hints: The Bridge reads both, the page's winning on the same key, and each call replaces the page's layer only. They never change a route decision: `forRoutes()` does not read them.
+- **The browser is the visitor's.** Anything a page sends can be changed by the person using it. A route that protects data is decided on the server with the server's own hints (`bridge.flags.forRequest(request, hints)`, or your framework package's server hints function).
+
+```ts
+// A beta dashboard: the flag `dashboard-preview` has the rule `betaEnrolled eq true`.
+const bridge = createBridge({
+  issuer,
+  hints: async ({ workspace }) => ({ betaEnrolled: workspace !== null && (await api.isBetaEnrolled(workspace.id)) }),
+});
+if (bridge.flags.forRoutes().enabled('dashboard-preview')) showPreviewLink();
+await bridge.flags.setHints({ tab: 'charts' }); // the page's own: never decides the route
+```
+
 ## Billing
 
 ```ts
