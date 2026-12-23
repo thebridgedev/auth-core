@@ -12,8 +12,8 @@ import type { Session } from './session.js';
  *
  * Every gate in the Child App (a page, a button, a link) is a flag, and the
  * flag's rule says why: a privilege, a plan feature or a rollout. Bridge
- * works out the results for the signed-in person (or, for a visitor, the
- * app's public flags) and the SDK fetches them in one call, revalidated with
+ * works out the results for the signed-in person (or, for a visitor, only
+ * the flags with no rule: any rule waits for sign-in) and the SDK fetches them in one call, revalidated with
  * an ETag. Nothing here reads a role, a privilege or the plan.
  *
  * A flag Bridge did not answer for gives the fallback you pass: gates fail
