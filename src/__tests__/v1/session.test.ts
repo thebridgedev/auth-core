@@ -23,7 +23,7 @@ describe('session: tokens and refresh rotation', () => {
     const events: string[] = [];
     client.on('signed-in', () => events.push('signed-in'));
     await signedIn(client);
-    expect(client.session.get()).toEqual({ status: 'signed-in', user: { id: alice.id, email: 'alice@acme.test', emailVerified: true }, workspace: { id: 'ws-acme', standing: 'active' } });
+    expect(client.session.get()).toEqual({ status: 'signed-in', user: { id: alice.id, email: 'alice@acme.test', emailVerified: true }, workspace: { id: 'ws-acme', standing: 'active', role: 'OWNER', privileges: [] } });
     expect(events).toEqual(['signed-in']);
   });
 
@@ -114,7 +114,7 @@ describe('session: tokens and refresh rotation', () => {
     const fetchFn = ((input: RequestInfo | URL, init?: RequestInit) => (++calls > 1 ? Promise.reject(new TypeError('offline')) : fake.fetch(input, init))) as typeof fetch;
     const client = clientOn(fake, { storage, fetch: fetchFn, loadFlags: false });
     await client.ready;
-    expect(client.session.get()).toEqual({ status: 'signed-in', user: { id: alice.id, email: 'alice@acme.test', emailVerified: true }, workspace: { id: 'ws-acme', standing: 'active' } });
+    expect(client.session.get()).toEqual({ status: 'signed-in', user: { id: alice.id, email: 'alice@acme.test', emailVerified: true }, workspace: { id: 'ws-acme', standing: 'active', role: 'OWNER', privileges: [] } });
   });
 
   it('signs out at Bridge, so the session ends there, and forgets it here', async () => {
