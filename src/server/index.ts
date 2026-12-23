@@ -124,7 +124,7 @@ export interface BridgeServerOptions {
   readonly revocationUpdates?: 'live' | 'polling';
   /** How often counted usage is sent. @default 5000 */
   readonly usageFlushMs?: number;
-  /** How long `flags.forVisitor` keeps an answer for the same hints, so a busy public route does not ask Bridge each time. 0 asks every time. @default 10000 */
+  /** How long `flags.forVisitor` keeps an answer, so a busy public route does not ask Bridge each time. 0 asks every time. @default 10000 */
   readonly visitorFlagsTtlMs?: number;
   /**
    * How long `flags.forWorkspace` and `usage.quota(metric, { workspace })` keep an answer for the same workspace (and
@@ -581,7 +581,7 @@ export function createBridgeServer(options: BridgeServerOptions) {
     }
   }
 
-  // Flags for a caller who is not signed in: what Bridge shows a visitor, kept briefly per hints.
+  // Flags for a caller who is not signed in: what Bridge shows a visitor, kept briefly.
   const visitorTtlMs = options.visitorFlagsTtlMs ?? 10_000;
   const visitorAnswers = new Map<string, { until: number; answer: Promise<FlagSet> }>();
   const MAX_VISITOR_ANSWERS = 50;
@@ -926,15 +926,15 @@ export function createBridgeServer(options: BridgeServerOptions) {
       },
       /**
        * The flag results Bridge gives a visitor: a caller who is not signed in
-       * and holds no key, such as the request to a public route. Only flags the
-       * developer marked public are in it; any other flag is as good as absent,
-       * so every gate on it gives its fallback. Bridge decides that, not this
-       * client: no credential is sent, so the app's key never speaks for a
-       * visitor.
+       * and holds no key, such as the request to a public route. Signed-out
+       * visitors see only flags with no rule; any rule waits for sign-in. Any
+       * other flag is as good as absent, so every gate on it gives its
+       * fallback. Bridge decides that, not this client: no credential is sent,
+       * so the app's key never speaks for a visitor.
        *
-       * `hints` are facts the server itself knows and passes on; anything the
-       * visitor said about themselves is only a hint to Bridge, never a fact.
-       * An answer is kept for `visitorFlagsTtlMs` per hints. A refusal, or
+       * `hints` is deprecated: Bridge ignores hints for a visitor, so they
+       * change no answer. It is still accepted.
+       * An answer is kept for `visitorFlagsTtlMs`. A refusal, or
        * Bridge not being reachable, gives an empty set: every flag gives its
        * fallback.
        */
